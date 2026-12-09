@@ -73,3 +73,18 @@ model. Its near-100 % accuracy is expected (simulated sounds are easy) and is **
 - Random Forest with class_weight="balanced"; grid over trees (150/300), depth (None/16), min leaf (1/3).
 - Evaluation: split by source recording (StratifiedGroupKFold) when every class has ≥ 2 recordings; otherwise a time-blocked split (last 25% of each recording, 1-clip gap) that is reported as OPTIMISTIC. Leave-one-recording-out recall is reported for classes with several recordings. Metric for tuning: macro F1.
 - Software versions: see `requirements-pi.lock.txt` / `requirements-pc.lock.txt`.
+
+## Noise robustness (found on 2026-12-09)
+Test: a TMX misfire / valve-ticking recording played from a speaker next to the INMP441 was classified "normal".
+Check on real clips: the model is robust to loudness and speaker-like filtering, but adding background noise at
+~10 dB SNR turns almost every Misfire and Valve-ticking window into "Normal".
+
+`--noise-aug N` adds N noisy copies of each REAL training clip (training only, grouped with the source so they never reach a test set).
+* With SYNTHETIC noise it fixed the noise it was trained on, but did **not** help (made it worse) on a different noise type
+  (valve-ticking recall 52% -> 17%). So synthetic noise is OFF by default and must not be presented as a fix.
+* The valid route is REAL noise from the real microphone:
+  1. Dashboard (developer) REAL mode: record 20-30 s with the engine OFF / nothing playing, in the place you test. Do this in a few places (and with the speaker playing something unrelated).
+  2. Copy the saved WAVs from `dashboard\recordings\` into `raw_data\_ambient\` (never commit them).
+  3. `python model\train.py --mode real --noise-aug 2 --noise-dir raw_data\_ambient`
+  4. Judge it ONLY on new INMP441 recordings (`tools\test_recording.py`), not on the numbers printed at the end of training.
+The best fix is still INMP441 recordings of the real engine in each condition.

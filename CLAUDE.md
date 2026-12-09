@@ -23,6 +23,7 @@ Primary bike: Honda TMX 125 Alpha (also Rusi Macho 125, Suzuki Smash Carb). Dash
 - Recording: the mechanic presses START then STOP (4 s min, `MOTOSIRA_MAX_RECORD_S` default 120 s). `common/audio.py:analyze_recording` cuts 3 s windows (same rule as training); `ModelStore.classify_windows` averages probabilities (+ agreement). Mechanics see a High/Medium/Low reliability word, never a % (developer/CSV keep %).
 - Playback: Pi sends the WAV on `motosira/recording` after the result; dashboard saves it to `dashboard/recordings/<capture_id>.wav` (git-ignored) and serves `/api/recording/<id>.wav` (mechanic: active mode only). DB upgrades in place (new columns).
 - Pi commands are `start`/`stop` (`/api/record/start|stop`); the old `capture` action and `/api/capture` are gone. Protocol version 4.
+- 2026-12-09 speaker test (TMX misfire/valve ticking played to the INMP441) -> system said Normal. Cause: noise fragility (see docs/TRAINING_GUIDE.md). Synthetic-noise augmentation (`--noise-aug`) did NOT generalise to unseen noise, so it is OFF by default; REAL INMP441 noise (`--noise-dir raw_data/_ambient`) is the plan. `tools/test_recording.py` = offline accuracy check on a WAV (not a mic substitute).
 - NOT tested: real Pi + INMP441 end to end, MQTT broker path, LCD app. Pi SSH timed out earlier (network unresolved).
 
 ## Pipeline (one shared code path: `common/audio.py`)

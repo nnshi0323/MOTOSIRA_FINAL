@@ -32,6 +32,7 @@ import numpy as np  # type: ignore
 import config
 from common import audio
 from common.classifier import model_paths
+from common import augment
 
 
 def group_of(stem, label, slug):
@@ -58,8 +59,13 @@ def clip_no(stem):
     return int(nums[-2]) if stem.startswith("aug_") and len(nums) >= 2 else int(nums[-1])
 
 
-def load_dataset(mode):
+def load_dataset(mode, noise_copies=0, noise_bank=None):
+    """Returns X, y, groups, bikes, files, clipnos and (if noise_copies > 0) a dict with the
+    noise-augmented TRAINING copies (Xa, src = index of the source clip) and one noisy version of
+    every clip at a fixed SNR (Xn) used only to report noise robustness on held-out clips."""
     root = config.DATA_DIRS[mode]
+    rng = np.random.default_rng(42)
+    Xa, src, Xn = [], [], []
     X, y, groups, bikes, files, clipnos = [], [], [], [], [], []
     for label in config.CLASSES:
         for slug in sorted(config.SLUG_TO_MODEL):
@@ -70,10 +76,20 @@ def load_dataset(mode):
             for i, name in enumerate(wavs):
                 path = os.path.join(folder, name)
                 try:
-                    feats = audio.analyze(audio.load_wav(path))["features"]
+                    clip = audio.load_wav(path)
+                    feats = audio.analyze(clip)["features"]
+                    if noise_copies:
+                        extra = [audio.analyze(augment.add_background_noise(
+                            clip, float(rng.choice(augment.TRAIN_SNR_DB)), rng, noise_bank))["features"]
+                            for _ in range(noise_copies)]
+                        noisy_test = audio.analyze(augment.add_background_noise(clip, augment.TEST_SNR_DB, rng, noise_bank))["features"]
                 except Exception as exc:
                     print(f"  skipped {path}: {exc}")
                     continue
+                if noise_copies:
+                    Xa += extra
+                    src += [len(X)] * len(extra)
+                    Xn.append(noisy_test)
                 X.append(feats)
                 y.append(label)
                 groups.append(group_of(os.path.splitext(name)[0], label, slug))
@@ -82,7 +98,10 @@ def load_dataset(mode):
                 clipnos.append(clip_no(os.path.splitext(name)[0]))
                 if (i + 1) % 50 == 0:
                     print(f"  {label}/{slug}: {i + 1}/{len(wavs)}")
-    return np.array(X), np.array(y), np.array(groups), np.array(bikes), files, np.array(clipnos)
+    out = (np.array(X), np.array(y), np.array(groups), np.array(bikes), files, np.array(clipnos))
+    if noise_copies:
+        return out + ({"Xa": np.array(Xa), "src": np.array(src), "Xn": np.array(Xn)},)
+    return out + (None,)
 
 
 def print_balance(y, bikes, groups):
@@ -157,7 +176,7 @@ def make_plan(y, groups, clipnos):
             "train": tr, "test": te, "inner": inner}
 
 
-def leave_one_recording_out(best, X, y, groups):
+def leave_one_recording_out(best, X, y, groups, aug=None):
     """For classes with >= 2 recordings: hold out each recording in turn, train on the rest,
     report recall on the held-out recording. This is the honest 'new recording' check."""
     from sklearn.base import clone  # type: ignore
@@ -170,10 +189,18 @@ def leave_one_recording_out(best, X, y, groups):
             m = groups == g
             if len(set(y[~m])) < 2:
                 continue
-            est = clone(best).fit(X[~m], y[~m])
+            Xt, yt = X[~m], y[~m]
+            if aug is not None:                       # noisy copies of the TRAINING recordings only
+                keep = ~m[aug["src"]]
+                Xt = np.vstack([Xt, aug["Xa"][keep]])
+                yt = np.concatenate([yt, y[aug["src"]][keep]])
+            est = clone(best).fit(Xt, yt)
             pred = est.predict(X[m])
-            out.append({"class": str(c), "recording": str(g), "clips": int(m.sum()),
-                        "recall": round(float((pred == c).mean()), 4)})
+            row = {"class": str(c), "recording": str(g), "clips": int(m.sum()),
+                   "recall": round(float((pred == c).mean()), 4)}
+            if aug is not None:
+                row["recall_noisy_10db"] = round(float((est.predict(aug["Xn"][m]) == c).mean()), 4)
+            out.append(row)
     return out
 
 
@@ -199,7 +226,7 @@ def save_confusion_png(cm, labels, title, path):
     plt.close(fig)
 
 
-def train(mode):
+def train(mode, noise_aug=0, noise_dir=None):
     import joblib  # type: ignore
     import sklearn  # type: ignore
     import librosa  # type: ignore
@@ -215,7 +242,12 @@ def train(mode):
         print("NOTE: SIMULATED dataset. Metrics demonstrate the pipeline only — never report them as results.")
     print(f"Loading {os.path.relpath(config.DATA_DIRS[mode], config.BASE_DIR)} ...")
     t0 = time.time()
-    X, y, groups, bikes, files, clipnos = load_dataset(mode)
+    if mode == "mock":
+        noise_aug = 0                      # the DEMO dataset is simulated; never mix the two ideas
+    bank = augment.load_noise_bank(noise_dir) if (noise_dir and noise_aug) else None
+    if noise_aug:
+        print("Noise augmentation: " + (f"REAL noise from {noise_dir} ({len(bank)} recordings)" if bank else "SYNTHETIC noise (no --noise-dir)"))
+    X, y, groups, bikes, files, clipnos, aug = load_dataset(mode, noise_aug, bank)
     if len(X) == 0:
         print("\nNo clips found.")
         if mode == "mock":
@@ -248,12 +280,31 @@ def train(mode):
     Xte, yte, bte = X[test_idx], y[test_idx], bikes[test_idx]
     print(f"\nSplit: {split_method}; train {len(train_idx)} clips, test {len(test_idx)} clips")
 
+    # Noise-augmented copies: TRAINING rows only (never in a test set; grouped with their source).
+    if aug is not None:
+        in_train = np.isin(aug["src"], train_idx)
+        Xa_tr = aug["Xa"][in_train]
+        ya_tr = y[aug["src"][in_train]]
+        pos = {int(g_): i for i, g_ in enumerate(train_idx)}
+        src_pos = np.array([pos[int(s_)] for s_ in aug["src"][in_train]])
+        Xfit = np.vstack([Xtr, Xa_tr])
+        yfit = np.concatenate([ytr, ya_tr])
+        n_tr = len(Xtr)
+        inner = []
+        for a_, b_ in plan["inner"]:
+            sel = np.isin(src_pos, a_)
+            inner.append((np.concatenate([a_, n_tr + np.where(sel)[0]]), b_))
+        print(f"Noise augmentation: +{len(Xa_tr)} noisy copies of the training clips ({noise_aug} per clip, "
+              f"SNR {min(augment.TRAIN_SNR_DB)}-{max(augment.TRAIN_SNR_DB)} dB). Test clips stay clean.")
+    else:
+        Xfit, yfit, inner = Xtr, ytr, plan["inner"]
+
     pipe = Pipeline([("scale", StandardScaler()),
                      ("rf", RandomForestClassifier(class_weight="balanced", random_state=42, n_jobs=-1))])
     grid = {"rf__n_estimators": [150, 300], "rf__max_depth": [None, 16], "rf__min_samples_leaf": [1, 3]}
-    search = GridSearchCV(pipe, grid, cv=plan["inner"], scoring="f1_macro", n_jobs=1)
-    print(f"Hyper-parameter tuning: 8 settings x {len(plan['inner'])}-fold CV ...")
-    search.fit(Xtr, ytr)
+    search = GridSearchCV(pipe, grid, cv=inner, scoring="f1_macro", n_jobs=1)
+    print(f"Hyper-parameter tuning: 8 settings x {len(inner)}-fold CV ...")
+    search.fit(Xfit, yfit)
     print(f"  best: {search.best_params_}  (CV macro-F1 {search.best_score_:.3f})")
 
     best = search.best_estimator_
@@ -279,17 +330,26 @@ def train(mode):
     for m, v in per_bike.items():
         print(f"  {m:<22} accuracy {v['accuracy']:.2%} on {v['test_clips']} test clips")
 
-    loro = leave_one_recording_out(best, X, y, groups)
+    noisy_acc = None
+    if aug is not None:
+        noisy_acc = round(float(accuracy_score(yte, best.predict(aug["Xn"][test_idx]))), 4)
+        print(f"\nNoise robustness: test accuracy on the same held-out clips with {augment.TEST_SNR_DB} dB "
+              f"background noise added: {noisy_acc:.2%}  (clean: {acc:.2%})")
+    loro = leave_one_recording_out(best, X, y, groups, aug)
     if loro:
         print("\nLeave-one-recording-out (train on the other recordings, test on the unseen one):")
         for r in loro:
-            print(f"  {config.CLASS_LABELS[r['class']]:<15} {r['recording']:<42} recall {r['recall']:.0%} ({r['clips']} clips)")
+            extra = f", with noise {r['recall_noisy_10db']:.0%}" if "recall_noisy_10db" in r else ""
+            print(f"  {config.CLASS_LABELS[r['class']]:<15} {r['recording']:<42} recall {r['recall']:.0%}{extra} ({r['clips']} clips)")
     else:
         print("\nLeave-one-recording-out: skipped (no class has 2+ recordings, or too many recordings to run quickly).")
 
     # Final model: tuned settings, refit on ALL data
     final = search.best_estimator_.set_params()
-    final.fit(X, y)
+    if aug is not None:
+        final.fit(np.vstack([X, aug["Xa"]]), np.concatenate([y, y[aug["src"]]]))
+    else:
+        final.fit(X, y)
 
     p = model_paths(mode)
     os.makedirs(p["dir"], exist_ok=True)
@@ -303,6 +363,9 @@ def train(mode):
         "test_accuracy": round(float(acc), 4), "cv_accuracy": round(float(search.best_score_), 4),
         "cv_metric": "macro F1", "split_method": split_method, "evaluation_note": plan["note"],
         "classes_missing": missing, "best_params": search.best_params_,
+        "noise_augmentation": {"copies_per_clip": noise_aug, "snr_db": list(augment.TRAIN_SNR_DB),
+                               "noise_types": ("REAL recorded noise from " + str(noise_dir)) if bank else "SYNTHETIC white/pink/brown/hum added to REAL clips (training only)",
+                               "test_accuracy_with_10db_noise": noisy_acc} if aug is not None else None,
         "feature_config": {"sample_rate": config.SAMPLE_RATE, "duration_s": config.DURATION,
                            "n_mfcc": config.N_MFCC, "stats": "mean+std", "lowpass_hz": config.LOWPASS_CUTOFF_HZ},
         "versions": {"scikit-learn": sklearn.__version__, "librosa": librosa.__version__,
@@ -315,7 +378,7 @@ def train(mode):
     with open(p["metrics"], "w", encoding="utf-8") as fh:
         json.dump({"test_accuracy": acc, "report": report, "confusion_matrix": cm.tolist(),
                    "labels": labels, "per_motorcycle": per_bike, "split": split_method,
-                   "leave_one_recording_out": loro, "test_files": [files[i] for i in test_idx]},
+                   "leave_one_recording_out": loro, "test_accuracy_with_10db_noise": noisy_acc, "test_files": [files[i] for i in test_idx]},
                   fh, indent=2)
     print(f"\nSaved: {os.path.relpath(p['dir'], config.BASE_DIR)}/ (model.joblib, meta.json, "
           f"metrics.json, confusion_matrix.png)")
@@ -327,4 +390,9 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Train the MOTOSIRA Random Forest")
     ap.add_argument("--mode", choices=config.MODES, required=True,
                     help="real = your recordings; mock = simulated demo dataset")
-    sys.exit(train(ap.parse_args().mode))
+    ap.add_argument("--noise-aug", type=int, default=0,
+                    help="noisy copies of each REAL training clip (default 0 = off). Use together with "
+                         "--noise-dir (real INMP441 noise). Synthetic noise alone was NOT shown to help on unseen noise.")
+    ap.add_argument("--noise-dir", default=None, help="folder of REAL background-noise WAVs recorded with the INMP441")
+    a = ap.parse_args()
+    sys.exit(train(a.mode, a.noise_aug, a.noise_dir))
