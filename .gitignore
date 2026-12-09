@@ -15,3 +15,6 @@ setup.log
 model/mock_data/*
 !model/mock_data/.gitkeep
 # trained models ARE committed (small) so the Pi gets the REAL model for EDGE mode via git pull
+
+# recordings the mechanic made (playback) - never commit audio
+dashboard/recordings/

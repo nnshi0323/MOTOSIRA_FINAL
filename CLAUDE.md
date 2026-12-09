@@ -6,6 +6,7 @@ Primary bike: Honda TMX 125 Alpha (also Rusi Macho 125, Suzuki Smash Carb). Dash
 
 ## Rules from the team (do not break)
 - No fabricated/fake data. Augmenting REAL recordings is OK. `synthesize_anomalies.py` was rejected: keep it out.
+- NO fake mic. `FakeMic` / `--fake-mic` was removed on request; never re-add or suggest it. Test the Pi with the real INMP441 only.
 - Real mic audio is judged ONLY by the REAL model. DEMO is simulated and must always be labelled.
 - Never use the words "smart" or "intelligent" in the system name or text.
 - Fault identification only: NO "Suggested Repair".
@@ -19,6 +20,9 @@ Primary bike: Honda TMX 125 Alpha (also Rusi Macho 125, Suzuki Smash Carb). Dash
 - Dashboard has two server-enforced roles (`dashboard/auth.py`): mechanic (Diagnose/History/Help, no technical internals) and
   developer (System, Test capture, Model & dataset, Sessions). Accounts in `.env`: MOTOSIRA_MECHANIC_* / MOTOSIRA_DEVELOPER_*.
   Socket.IO events go to per-role rooms. Role tests were run with a fake device only.
+- Recording: the mechanic presses START then STOP (4 s min, `MOTOSIRA_MAX_RECORD_S` default 120 s). `common/audio.py:analyze_recording` cuts 3 s windows (same rule as training); `ModelStore.classify_windows` averages probabilities (+ agreement). Mechanics see a High/Medium/Low reliability word, never a % (developer/CSV keep %).
+- Playback: Pi sends the WAV on `motosira/recording` after the result; dashboard saves it to `dashboard/recordings/<capture_id>.wav` (git-ignored) and serves `/api/recording/<id>.wav` (mechanic: active mode only). DB upgrades in place (new columns).
+- Pi commands are `start`/`stop` (`/api/record/start|stop`); the old `capture` action and `/api/capture` are gone. Protocol version 4.
 - NOT tested: real Pi + INMP441 end to end, MQTT broker path, LCD app. Pi SSH timed out earlier (network unresolved).
 
 ## Pipeline (one shared code path: `common/audio.py`)
@@ -30,7 +34,7 @@ Live SNR is only an operator warning, NOT a training filter.
 ## Hardware / network
 - Pi overlay `dtoverlay=googlevoicehat-soundcard` (card `sndrpigooglevoi`). Wiring: VDD->pin1 (3.3V), GND->pin6, SCK->pin12, WS->pin35, SD->pin38, L/R->GND (pin9).
 - Laptop 192.168.100.8, Pi 192.168.100.40, user `motosira_thesis`. Use a phone hotspot at school.
-- MQTT topics `motosira/audio|result|command|status|ack`; Mosquitto (`mosquitto/motosira.conf`) via `start_broker.bat` as admin.
+- MQTT topics `motosira/audio|result|command|status|ack|recording`; Mosquitto (`mosquitto/motosira.conf`) via `start_broker.bat` as admin.
 - Pinned versions: see `requirements-pc.txt` / `requirements-pi.txt` (+ lock files). paho-mqtt 2.x (Callback API v2).
 
 ## Commands

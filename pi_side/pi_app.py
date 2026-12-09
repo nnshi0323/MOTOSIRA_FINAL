@@ -2,8 +2,10 @@
 MOTOSIRA — Raspberry Pi application (3.5" TFT LCD, 480x320 touchscreen).
 
 Flow (thesis Figure 3): hardware check -> ready screen -> select motorcycle ->
-START -> record 3 s -> filter + MFCC -> send to PC -> result on the LCD
-(condition, confidence, severity, RPM, latency) -> session saved to microSD.
+START -> record for as long as the mechanic wants -> STOP -> the recording is cut into 3 s windows ->
+filter + MFCC per window -> send to PC -> combined result on the LCD
+(condition, reliability, severity, RPM, latency) -> session saved to microSD.
+The recorded sound is also sent to the PC so the mechanic can listen to it there.
 
 If the PC does not answer within a few seconds (Wi-Fi down), the Pi classifies
 on its own with the REAL model copy in model/trained/real/ ("EDGE" result).
@@ -11,7 +13,6 @@ on its own with the REAL model copy in model/trained/real/ ("EDGE" result).
     python pi_side/pi_app.py                    # fullscreen on the LCD
     python pi_side/pi_app.py --windowed         # normal window (testing)
     python pi_side/pi_app.py --console          # no screen (SSH)
-    python pi_side/pi_app.py --fake-mic x.wav   # use a WAV file instead of the INMP441
 """
 import argparse
 import csv
@@ -27,43 +28,25 @@ import config
 from common import audio
 from common.classifier import ModelStore, severity_of
 from common.mqtt import Link
-from common.protocol import audio_message, offline_will, status_message
+from common.classifier import reliability_of, combine_windows
+from common.protocol import audio_message, offline_will, recording_message, status_message
 from pi_side.mic import Mic, MicError, RPMReader
 
 SOURCE = "inmp441"
 SHORT = {"Honda TMX 125 Alpha": "TMX 125 α", "Rusi Macho 125": "Macho 125", "Suzuki Smash Carb": "Smash"}
 
 
-class FakeMic:
-    """Plays a WAV file in 3-second slices instead of the INMP441 (testing without hardware)."""
-
-    def __init__(self, path):
-        self.path = path
-        self.pos = 0
-        self.audio = audio.load_wav(path)
-        self.name = f"FAKE ({os.path.basename(path)})"
-
-    def open(self):
-        return {"device": "fake", "name": self.name, "rate": config.SAMPLE_RATE, "channels": 1}
-
-    def record(self, seconds=config.DURATION):
-        n = int(seconds * config.SAMPLE_RATE)
-        if self.pos + n > len(self.audio):
-            self.pos = 0
-        clip = self.audio[self.pos:self.pos + n]
-        self.pos += n
-        time.sleep(seconds)          # behave like a real recording
-        return clip
-
-
 class Controller:
-    def __init__(self, fake_mic=None):
+    def __init__(self):
         self.events = queue.Queue()
-        self.mic = FakeMic(fake_mic) if fake_mic else Mic()
+        self.mic = Mic()
         self.rpm = RPMReader()
         self.store = ModelStore()               # local REAL model copy for EDGE fallback
         self.bike = config.PRIMARY_MODEL
-        self.busy = False
+        self.busy = False               # recording or analysing
+        self.recording = False
+        self.rec_t0 = 0.0
+        self._rec_request = None
         self.mic_ok = False
         self.mic_msg = "checking microphone..."
         self.linked = False
@@ -112,7 +95,8 @@ class Controller:
             self.link.publish(config.TOPIC_STATUS, status_message(
                 config.DEVICE_ID, SOURCE, mic="ok" if self.mic_ok else self.mic_msg, busy=self.busy,
                 bike=self.bike, extra={"edge_model": self.store.available("real"),
-                                       "rpm_sensor": self.rpm.status}), qos=0)
+                                       "rpm_sensor": self.rpm.status, "recording": self.recording,
+                                       "rec_t0": self.rec_t0 if self.recording else None}), qos=0)
 
     def _on_link(self, up):
         self.linked = up
@@ -129,39 +113,86 @@ class Controller:
             slot["event"].set()
 
     def _on_command(self, data):
-        if data.get("action") != "capture" or data.get("target") not in (SOURCE, "any"):
+        if data.get("target") not in (SOURCE, "any") or data.get("device") not in (None, config.DEVICE_ID):
             return
-        if data.get("device") not in (None, config.DEVICE_ID):
-            return
-        if data.get("bike") in config.MOTORCYCLE_MODELS:
-            self.set_bike(data["bike"])
-        self.capture(request_id=data.get("request_id"))
+        if data.get("action") == "start":
+            if data.get("bike") in config.MOTORCYCLE_MODELS:
+                self.set_bike(data["bike"])
+            self.begin(request_id=data.get("request_id"))
+        elif data.get("action") == "stop":
+            self.finish()
 
     # ── actions ──
     def set_bike(self, bike):
         self.bike = bike
         self.emit("bike", bike=bike)
 
-    def capture(self, request_id=None):
+    def report_error(self, text, request_id=None):
+        """Tell the LCD and the dashboard (device -> PC status event)."""
+        print(f"[pi] {text}")
+        self.emit("error", msg=text)
+        if self.linked:
+            self.link.publish(config.TOPIC_STATUS, status_message(
+                config.DEVICE_ID, SOURCE, mic="ok" if self.mic_ok else self.mic_msg, busy=False, bike=self.bike,
+                extra={"event": "error", "msg": text, "request_id": request_id}), qos=1)
+
+    def begin(self, request_id=None):
+        """START: record until finish() (or config.MAX_RECORD_S)."""
         if self.busy:
             return False
         if not self.mic_ok:
             self.emit("hw", ok=False, msg=self.mic_msg)
+            self.report_error(self.mic_msg, request_id)
+            return False
+        try:
+            self.mic.start_recording()
+        except Exception as exc:
+            self.report_error(f"Could not start recording: {exc}", request_id)
             return False
         self.busy = True
-        threading.Thread(target=self._run, args=(request_id,), daemon=True).start()
+        self.recording = True
+        self.rec_t0 = time.time()
+        self._rec_request = request_id
+        self.rpm.start()
+        self.emit("state", state="RECORDING", t0=self.rec_t0)
+        threading.Thread(target=self._send_status, daemon=True).start()
+        threading.Thread(target=self._max_length_guard, daemon=True).start()
         return True
 
-    def _run(self, request_id):
+    def _max_length_guard(self):
+        t0 = self.rec_t0
+        while self.recording and self.rec_t0 == t0:
+            if time.time() - t0 >= config.MAX_RECORD_S:
+                print(f"[pi] maximum recording length ({config.MAX_RECORD_S} s) reached - stopping")
+                self.finish()
+                return
+            time.sleep(0.5)
+
+    def finish(self):
+        """STOP: end the recording and analyse it."""
+        with self._lock:
+            if not self.recording:
+                return False
+            self.recording = False
+        threading.Thread(target=self._process, args=(self._rec_request,), daemon=True).start()
+        return True
+
+    def _process(self, request_id):
         try:
-            self.emit("state", state="RECORDING")
-            self.rpm.start()
-            samples = self.mic.record(config.DURATION)
             t_end = time.time()
-            rpm = self.rpm.read()
             self.emit("state", state="ANALYZING")
+            rpm = self.rpm.read()
+            try:
+                rec = self.mic.stop_recording()
+            except Exception as exc:
+                self.report_error(f"Recording failed: {exc}", request_id)
+                return
+            if len(rec) < config.MIN_RECORD_S * config.SAMPLE_RATE:
+                self.report_error(f"Recording too short - record at least {config.MIN_RECORD_S} seconds.",
+                                  request_id)
+                return
             t0 = time.time()
-            analysis = audio.analyze(samples)
+            analysis = audio.analyze_recording(rec)
             feature_ms = (time.time() - t0) * 1000
             msg = audio_message(config.DEVICE_ID, SOURCE, self.bike, analysis, feature_ms,
                                 rpm=rpm, request_id=request_id)
@@ -181,30 +212,35 @@ class Controller:
             e2e_ms = int((time.time() - t_end) * 1000)
             result.update({"e2e_ms": e2e_ms, "feature_ms": int(feature_ms), "rpm": rpm, "bike": self.bike,
                            "signal_quality": analysis["signal_quality"],
-                           "quality_reason": analysis["quality_reason"], "snr_db": analysis["snr_db"]})
+                           "quality_reason": analysis["quality_reason"], "snr_db": analysis["snr_db"],
+                           "duration_s": analysis["duration_s"]})
             if result["classified_by"] == "pc":
                 self.link.publish(config.TOPIC_ACK, {"capture_id": msg["capture_id"], "id": result.get("id"),
                                                      "device": config.DEVICE_ID, "e2e_ms": e2e_ms})
             self._log(msg["capture_id"], result)
             self.emit("result", **result)
+            if self.linked:     # after the result, so listening to it never delays the diagnosis
+                self.link.publish(config.TOPIC_RECORDING,
+                                  recording_message(config.DEVICE_ID, msg["capture_id"], audio.to_wav_bytes(rec)))
         except Exception as exc:
-            print(f"[pi] capture failed: {exc}")
-            self.emit("error", msg=f"Capture failed: {exc}")
+            self.report_error(f"Analysis failed: {exc}", request_id)
         finally:
             self.busy = False
+            self.recording = False
             self._send_status()
 
     def _edge(self, msg, sent):
         why = "PC did not answer" if sent else "not connected to PC"
-        out = self.store.classify("real", msg["features"])
+        out = self.store.classify_windows("real", msg["windows"])
         if out is None:
             return {"classification": None, "classified_by": "none",
                     "note": f"{why}; no local REAL model on the Pi"}
-        label, conf, probs = out
-        sev = severity_of(label)
-        return {"classification": label, "confidence": conf, "severity": sev["level"],
+        sev = severity_of(out["label"])
+        return {"classification": out["label"], "confidence": out["confidence"], "severity": sev["level"],
                 "severity_text": sev["text"], "classified_by": "edge", "mode": "real",
-                "low_confidence": conf < config.CONFIDENCE_WARN, "note": f"EDGE: {why}"}
+                "reliability": reliability_of(out["confidence"], out["agreement"]),
+                "breakdown": out["breakdown"], "windows_total": len(out["window_labels"]),
+                "low_confidence": out["confidence"] < config.CONFIDENCE_WARN, "note": f"EDGE: {why}"}
 
     def _log(self, capture_id, r):
         """Session log on the Pi's microSD (thesis Obj. 5)."""
@@ -215,11 +251,11 @@ class Controller:
             if new:
                 w.writerow(["timestamp", "device", "bike", "classification", "confidence", "severity",
                             "signal_quality", "snr_db", "rpm", "feature_ms", "pc_ms", "e2e_ms",
-                            "classified_by", "capture_id"])
+                            "classified_by", "capture_id", "duration_s"])
             w.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), config.DEVICE_ID, r.get("bike"),
                         r.get("classification") or "", r.get("confidence") or "", r.get("severity", ""),
                         r.get("signal_quality"), r.get("snr_db"), r.get("rpm") or "", r.get("feature_ms"),
-                        r.get("pc_ms") or "", r.get("e2e_ms"), r.get("classified_by"), capture_id])
+                        r.get("pc_ms") or "", r.get("e2e_ms"), r.get("classified_by"), capture_id, r.get("duration_s")])
 
 
 # ─────────────────────────── LCD user interface ───────────────────────────
@@ -319,14 +355,22 @@ class LcdUI:
             b.configure(bg=AMBER if on else PANEL, fg="#1a1200" if on else TEXT)
 
     def start(self):
-        if self.ctl.capture():
+        """One button: START DIAGNOSIS -> (recording) -> STOP RECORDING."""
+        if self.ctl.recording:
             self.start_btn.configure(state="disabled", bg=LINE)
+            self.ctl.finish()
+        elif self.ctl.begin():
+            self.start_btn.configure(text="STOP RECORDING", bg=RED, fg="#ffffff")
 
     def _tick(self):
-        if self.countdown > 0:
-            self.big.configure(text=f"RECORDING {self.countdown}", fg=AMBER)
-            self.countdown -= 1
-            self.root.after(1000, self._tick)
+        if self.ctl.recording:
+            sec = int(time.time() - self.ctl.rec_t0)
+            hint = "" if sec >= config.MIN_RECORD_S else f"  (min {config.MIN_RECORD_S}s)"
+            self.big.configure(text=f"RECORDING {sec // 60}:{sec % 60:02d}{hint}", fg=AMBER)
+            self.root.after(500, self._tick)
+
+    def _reset_button(self):
+        self.start_btn.configure(text="START DIAGNOSIS", state="normal", bg=AMBER, fg="#1a1200")
 
     def _poll(self):
         try:
@@ -361,22 +405,21 @@ class LcdUI:
         for v in self.vals.values():
             v.configure(text="—", fg=TEXT)
         if state == "RECORDING":
-            self.start_btn.configure(state="disabled", bg=LINE)
-            self.sub.configure(text=f"Capturing engine sound — {self.ctl.bike}", fg=MUTED)
-            self.countdown = config.DURATION
+            self.start_btn.configure(text="STOP RECORDING", state="normal", bg=RED, fg="#ffffff")
+            self.sub.configure(text=f"Recording engine sound — {self.ctl.bike}. Press STOP when done.", fg=MUTED)
             self._tick()
         else:
-            self.countdown = 0
+            self.start_btn.configure(text="START DIAGNOSIS", state="disabled", bg=LINE, fg="#1a1200")
             self.big.configure(text="ANALYZING…", fg=AMBER)
             self.sub.configure(text="Low-pass filter → MFCC → Random Forest", fg=MUTED)
 
     def _on_error(self, msg):
         self.big.configure(text="ERROR", fg=RED)
         self.sub.configure(text=msg, fg=RED)
-        self.start_btn.configure(state="normal", bg=AMBER)
+        self._reset_button()
 
     def _on_result(self, **r):
-        self.start_btn.configure(state="normal", bg=AMBER)
+        self._reset_button()
         label = r.get("classification")
         notes = []
         if label:
@@ -385,6 +428,8 @@ class LcdUI:
             self.vals["conf"].configure(text=f"{conf * 100:.0f}%", fg=RUST if conf < config.CONFIDENCE_WARN else TEXT)
             self.vals["sev"].configure(text=f"{r.get('severity')}/3", fg=COLOR.get(label, TEXT))
             notes.append(r.get("severity_text", ""))
+            if r.get("windows_total"):
+                notes.append(f"{r['windows_total']} windows")
             if r.get("low_confidence"):
                 notes.append("Low confidence — re-record")
         else:
@@ -412,7 +457,7 @@ class ConsoleUI:
         self.ctl = ctl
 
     def run(self):
-        print("\nMOTOSIRA Pi (console). ENTER = start diagnosis, 1/2/3 = motorcycle, q = quit\n")
+        print("\nMOTOSIRA Pi (console). ENTER = START recording, ENTER again = STOP, 1/2/3 = motorcycle, q = quit\n")
         threading.Thread(target=self._keys, daemon=True).start()
         while True:
             kind, d = self.ctl.events.get()
@@ -438,7 +483,9 @@ class ConsoleUI:
                 return
             if line in ("1", "2", "3"):
                 self.ctl.set_bike(config.MOTORCYCLE_MODELS[int(line) - 1])
-            elif not self.ctl.capture():
+            elif self.ctl.recording:
+                self.ctl.finish()
+            elif not self.ctl.begin():
                 print("  (busy or microphone not ready)")
 
 
@@ -446,10 +493,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--console", action="store_true", help="no GUI (SSH)")
     ap.add_argument("--windowed", action="store_true", help="window instead of fullscreen")
-    ap.add_argument("--fake-mic", help="WAV file used instead of the INMP441 (testing)")
     a = ap.parse_args()
     print(f"MOTOSIRA Pi app — device {config.DEVICE_ID}, broker {config.MQTT_BROKER}:{config.MQTT_PORT}")
-    ctl = Controller(fake_mic=a.fake_mic)
+    ctl = Controller()
     ui = None
     if not a.console:
         try:

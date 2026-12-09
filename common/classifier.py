@@ -110,5 +110,47 @@ class ModelStore:
         return classes[best], round(float(probs[best]), 3), {c: round(float(p), 3) for c, p in zip(classes, probs)}
 
 
+    def classify_windows(self, mode, windows):
+        """Classify every 3 s window of a recording and combine them.
+        Returns None if there is no model, else a dict:
+        label, confidence (mean probability of that label), probabilities (mean), agreement
+        (share of windows that voted for the label), window_labels, breakdown {label: n_windows}."""
+        with self._lock:
+            model = self._models.get(mode)
+            if model is None:
+                return None
+            x = np.asarray(windows, dtype=np.float32).reshape(len(windows), -1)
+            probs = model.predict_proba(x)
+            classes = [str(c) for c in model.classes_]
+        return combine_windows(classes, probs)
+
+
+def combine_windows(classes, probs):
+    probs = np.asarray(probs, dtype=np.float64)
+    mean = probs.mean(axis=0)
+    best = int(np.argmax(mean))
+    votes = probs.argmax(axis=1)
+    labels = [classes[i] for i in votes]
+    breakdown = {}
+    for lab in labels:
+        breakdown[lab] = breakdown.get(lab, 0) + 1
+    return {"label": classes[best], "confidence": round(float(mean[best]), 3),
+            "probabilities": {c: round(float(p), 3) for c, p in zip(classes, mean)},
+            "agreement": round(float((votes == best).mean()), 3), "window_labels": labels,
+            "breakdown": breakdown}
+
+
+def reliability_of(confidence, agreement):
+    """Plain-language reliability for the mechanic (no percentages, no model jargon)."""
+    if confidence is None:
+        return None
+    agreement = 1.0 if agreement is None else agreement
+    if confidence >= 0.80 and agreement >= 0.70:
+        return "High"
+    if confidence >= config.CONFIDENCE_WARN:
+        return "Medium"
+    return "Low"
+
+
 def severity_of(label):
     return config.SEVERITY.get(label, {"level": None, "text": ""})

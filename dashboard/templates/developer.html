@@ -64,12 +64,15 @@
       </div>
       <div class="row"><span>Status</span><b id="cap-status">READY</b></div>
       <div class="row"><span>Placement</span><span class="muted small">INMP441 ~30 cm from engine block</span></div>
-      <div class="btns" style="margin-top:10px"><button id="startBtn" class="btn go" onclick="startCapture()">▶ START CAPTURE</button></div></div>
+      <div class="btns" style="margin-top:10px"><button id="startBtn" class="btn go" onclick="toggleCapture()">▶ START RECORDING</button></div>
+      <div class="muted small" style="margin-top:8px">Records until you press STOP (min 4 s, auto-stop at 120 s). Cut into 3 s windows; each is classified and the votes are combined.</div></div>
     <div class="card"><div class="lbl">Capture details</div>
       <div class="row"><span>Signal quality</span><b id="le-sig">—</b></div>
       <div class="row"><span>RPM</span><b id="le-rpm">—</b></div>
       <div class="row"><span>Device / PC / end-to-end</span><b id="le-lat">—</b></div>
       <div class="row"><span>Simulated condition sent</span><b id="le-sim">—</b></div>
+      <div class="row"><span>Windows / agreement</span><b id="le-win">—</b></div>
+      <div id="le-play" style="margin-top:8px"></div>
       <div class="lbl" style="margin-top:10px">Waveform envelope</div><div class="wave" id="wave"></div></div>
   </div>
   <div class="card"><div class="lbl">Classifier output</div>
@@ -100,7 +103,7 @@
 
 <!-- ═════════ DEVELOPER GUIDE ═════════ -->
 <section id="v-docs" class="view"><div class="card help" style="max-width:820px">
-  <h3>Roles</h3><p><b>Mechanic</b> sees Diagnose, History and Help only: condition, severity, confidence and the PDF — no latency, SNR, probabilities, broker or model metrics. <b>Developer</b> (this console) sees the system, test captures, model metrics and raw data. Roles are enforced by the server; accounts and passwords are in <code>.env</code> (<code>MOTOSIRA_MECHANIC_*</code>, <code>MOTOSIRA_DEVELOPER_*</code>). Mode (REAL/DEMO) can only be changed here.</p>
+  <h3>Roles</h3><p><b>Mechanic</b> sees Diagnose, History and Help only: condition, severity, a High/Medium/Low reliability word, playback of their own recording and the PDF — no percentages, latency, SNR, probabilities, broker or model metrics. <b>Developer</b> (this console) sees the system, test captures, model metrics and raw data. Roles are enforced by the server; accounts and passwords are in <code>.env</code> (<code>MOTOSIRA_MECHANIC_*</code>, <code>MOTOSIRA_DEVELOPER_*</code>). Mode (REAL/DEMO) can only be changed here.</p>
   <h3>REAL vs DEMO</h3><p>REAL: Pi + INMP441, REAL model trained on your recordings. DEMO: simulated device and simulated dataset — never a real diagnosis. Real microphone audio is only ever judged by the REAL model.</p>
   <h3>Train / retrain</h3><ul><li><code>python tools/prepare_dataset.py</code> — cut raw recordings into 3 s clips</li><li><code>python model/train.py --mode real</code> — train the REAL model (picked up within ~3 s)</li><li><code>python model/train.py --mode mock</code> — DEMO model (after <code>tools/generate_mock_dataset.py</code>)</li></ul>
   <p>Read <b>Model &amp; dataset</b> honestly: if its note says OPTIMISTIC, a class has only one recording, so the test accuracy does not show how the model handles a new recording. Use the cross-recording check.</p>
@@ -158,15 +161,31 @@ async function refresh(){ S = await api('/api/state'); render(); loadStats(); lo
 async function setMode(m){ S = await api('/api/mode',{mode:m}); render(); loadStats(); loadHistory(); toast('Mode: '+S.modes[m]); }
 async function setBike(b){ await api('/api/bike',{bike:b}); }
 
-async function startCapture(){
-  const r = await api('/api/capture',{simulate:$('sim').value});
-  if(!r.ok){ toast(r.error||'Could not start',false); return; }
-  $('startBtn').disabled=true; let n=S.duration_s; $('cap-status').textContent=`RECORDING (${n})`; $('r-warn').textContent='';
-  clearInterval(capTimer); capTimer=setInterval(()=>{ n--; if(n>0){$('cap-status').textContent=`RECORDING (${n})`;} else { clearInterval(capTimer); $('cap-status').textContent='ANALYZING'; } },1000);
-  setTimeout(()=>{ if($('startBtn').disabled){ $('startBtn').disabled=false; $('cap-status').textContent='NO RESULT — check device'; } }, (S.duration_s+10)*1000);
+let recording=false, recT0=0;
+function setRecUI(on){
+  recording=on; const b=$('startBtn'); clearInterval(capTimer);
+  if(on){ recT0=recT0||Date.now(); b.textContent='■ STOP RECORDING'; b.style.background='var(--red)'; b.style.color='#fff'; b.disabled=false;
+    capTimer=setInterval(()=>{ const t=Math.floor((Date.now()-recT0)/1000); $('cap-status').textContent=`RECORDING ${Math.floor(t/60)}:${String(t%60).padStart(2,'0')}`; },250); }
+  else { recT0=0; b.textContent='▶ START RECORDING'; b.style.background=''; b.style.color=''; }
+}
+async function toggleCapture(){
+  if(!recording){
+    const r = await api('/api/record/start',{simulate:$('sim').value});
+    if(!r.ok){ toast(r.error||'Could not start',false); return; }
+    $('r-warn').textContent=''; $('le-play').innerHTML=''; recT0=Date.now(); setRecUI(true);
+    setTimeout(()=>{ if(recording && !(S.devices||[]).some(d=>d.recording)){ setRecUI(false); $('cap-status').textContent='NO RESPONSE — check device'; } },10000);
+  } else {
+    if((Date.now()-recT0)/1000 < (S.min_record_s||4)){ toast(`Record at least ${S.min_record_s||4} seconds`,false); return; }
+    const r = await api('/api/record/stop',{});
+    if(!r.ok){ toast(r.error||'Could not stop',false); return; }
+    setRecUI(false); $('startBtn').disabled=true; $('cap-status').textContent='ANALYZING';
+    setTimeout(()=>{ if($('startBtn').disabled){ $('startBtn').disabled=false; $('cap-status').textContent='NO RESULT — check device'; } },30000);
+  }
 }
 function showResult(r){
-  last=r; clearInterval(capTimer); $('startBtn').disabled=false; $('cap-status').textContent='COMPLETE';
+  last=r; setRecUI(false); $('startBtn').disabled=false; $('cap-status').textContent='COMPLETE';
+  $('le-win').textContent=r.windows_total?`${r.windows_total} × 3 s (${r.duration_s??'—'} s) / ${r.agreement!=null?(r.agreement*100).toFixed(0)+'%':'—'} ${JSON.stringify(r.breakdown||{})}`:'—';
+  $('le-play').innerHTML=r.has_recording?`<audio controls style="width:100%" src="/api/recording/${r.id}.wav"></audio>`:'<span class="muted small">Recording arriving…</span>';
   $('le-sig').textContent=`${r.signal_quality} (SNR ${r.snr_db} dB, peak ${r.peak_dbfs} dBFS)`;
   $('le-rpm').textContent=r.rpm? r.rpm+' RPM':'N/A (sensor not connected)'; $('le-sim').textContent=r.simulated_condition?CLS[r.simulated_condition]:'—';
   showLatency(r);
@@ -194,7 +213,7 @@ async function loadHistory(){
     <td class="c-${r.classification||'none'}">${r.classification?CLS[r.classification]:'—'}</td><td>${r.confidence!=null?(r.confidence*100).toFixed(0)+'%':'—'}</td><td>${r.severity??'—'}</td>
     <td><span class="tag ${r.signal_quality==='GOOD'?'good':'bad'}">${esc(r.signal_quality)}</span></td><td>${r.snr_db??'—'}</td><td>${r.peak_dbfs??'—'}</td>
     <td>${r.feature_ms??'—'}</td><td>${r.pc_ms??'—'}</td><td>${fmtMs(r.e2e_ms)}</td><td><span class="tag ${r.mode}">${r.source==='inmp441'?'INMP441':'SIM'}</span></td>
-    <td><a href="/api/report/${r.id}.pdf" style="color:var(--amber)">PDF</a></td></tr>`).join('');
+    <td><a href="/api/report/${r.id}.pdf" style="color:var(--amber)">PDF</a>${r.has_recording?` · <a href="/api/recording/${r.id}.wav" style="color:var(--amber)">WAV</a>`:''}</td></tr>`).join('');
 }
 async function loadModel(){
   const mode=$('mo-pick').value||S.mode; const i=S.models[mode]; $('mo-mode').textContent=S.modes[mode];
@@ -217,6 +236,8 @@ socket.on('state',s=>{ S=s; render(); });
 socket.on('devices',d=>{ if(S){ S.devices=d; render(); } });
 socket.on('broker',b=>{ if(S){ S.broker.connected=b.connected; render(); } });
 socket.on('result',r=>{ if(!S) return; if(r.mode===S.mode){ showResult(r); toast((r.classification?CLS[r.classification]:'Not classified')+' — '+r.bike, true); } loadStats(); loadHistory(); });
+socket.on('recording',m=>{ if(last&&last.id===m.id){ last.has_recording=true; $('le-play').innerHTML=`<audio controls style="width:100%" src="/api/recording/${m.id}.wav"></audio>`; } loadHistory(); });
+socket.on('device_error',m=>{ setRecUI(false); $('startBtn').disabled=false; $('cap-status').textContent='ERROR'; toast(m.msg||'Device error',false); });
 socket.on('ack',a=>{ if(last&&last.id===a.id){ last.e2e_ms=a.e2e_ms; showLatency(last); } loadStats(); loadHistory(); });
 </script>
 </body>

@@ -134,6 +134,51 @@ def analyze(audio):
     }
 
 
+def split_windows(recording):
+    """Consecutive 3 s windows exactly like the training clips: skip the first SKIP_START_S,
+    drop a tail shorter than 3 s, never pad."""
+    n = int(config.DURATION * config.SAMPLE_RATE)
+    start = int(config.SKIP_START_S * config.SAMPLE_RATE)
+    rec = np.asarray(recording, dtype=np.float32)
+    wins = []
+    while start + n <= len(rec):
+        wins.append(rec[start:start + n])
+        start += n
+    return wins
+
+
+def analyze_recording(recording):
+    """A recording of any length -> one feature vector per 3 s window + overall metrics.
+    Raises ValueError if it is too short for a single window."""
+    wins = split_windows(recording)
+    if not wins:
+        raise ValueError(f"Recording too short - record at least {config.MIN_RECORD_S} seconds.")
+    analyses = [analyze(w) for w in wins]
+    used = np.concatenate(wins)
+    filtered = preprocess(used)
+    label, snr_db, peak_dbfs = signal_quality(filtered)
+    return {
+        "windows": [a["features"] for a in analyses],
+        "n_windows": len(wins),
+        "duration_s": round(len(recording) / config.SAMPLE_RATE, 1),
+        "signal_quality": label,
+        "quality_reason": quality_reason(snr_db, peak_dbfs),
+        "snr_db": snr_db,
+        "peak_dbfs": peak_dbfs,
+        "envelope": envelope(filtered, config.ENVELOPE_POINTS_LONG),
+    }
+
+
+def to_wav_bytes(recording, sr=config.SAMPLE_RATE, out_sr=config.PLAYBACK_RATE):
+    """16-bit mono WAV of what was recorded (for the mechanic to listen to). Not filtered."""
+    import io
+    import soundfile as sf  # type: ignore
+    x = resample(np.asarray(recording, dtype=np.float32), sr, out_sr)
+    buf = io.BytesIO()
+    sf.write(buf, np.clip(x, -1.0, 1.0), out_sr, format="WAV", subtype="PCM_16")
+    return buf.getvalue()
+
+
 def warm_up():
     """First librosa call is slow (lazy imports/JIT). Run once at startup so the
     first real diagnosis meets the latency target."""

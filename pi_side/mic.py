@@ -100,6 +100,52 @@ class Mic:
         return audio.resample(audio.i2s_frames_to_float(raw), self.rate, config.SAMPLE_RATE)
 
 
+    # ── start / stop recording (any length, up to config.MAX_RECORD_S) ──
+    def start_recording(self):
+        """Begin capturing until stop_recording(). Keeps the left channel only (int32 @ device rate)."""
+        if self.rate is None:
+            self.open()
+        sd = self._sd()
+        self._blocks, self._overflow = [], False
+        self._t_start = time.time()
+
+        def callback(indata, frames, t, status):
+            if status:
+                self._overflow = True
+            self._blocks.append(indata[:, 0].copy())
+
+        self._stream = sd.InputStream(samplerate=self.rate, channels=self.channels, dtype="int32",
+                                      device=self.device, callback=callback)
+        self._stream.start()
+
+    @property
+    def elapsed(self):
+        return time.time() - self._t_start if getattr(self, "_stream", None) else 0.0
+
+    def stop_recording(self):
+        """Stop and return the whole recording: mono float32 at config.SAMPLE_RATE."""
+        stream, self._stream = getattr(self, "_stream", None), None
+        if stream is None:
+            raise MicError("Not recording.")
+        stream.stop()
+        stream.close()
+        blocks, self._blocks = self._blocks, []
+        if not blocks:
+            raise MicError("No audio was captured.")
+        raw = np.concatenate(blocks)
+        return audio.resample(audio.i2s_frames_to_float(raw), self.rate, config.SAMPLE_RATE)
+
+    def cancel_recording(self):
+        stream, self._stream = getattr(self, "_stream", None), None
+        if stream is not None:
+            try:
+                stream.stop()
+                stream.close()
+            except Exception:
+                pass
+        self._blocks = []
+
+
 class RPMReader:
     """Optional Hall-effect RPM sensor (disabled unless MOTOSIRA_RPM_ENABLED=1).
     Counts pulses during the capture window using gpiozero, if available."""

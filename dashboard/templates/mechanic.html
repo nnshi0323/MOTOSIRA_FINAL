@@ -38,19 +38,20 @@
         <b style="color:var(--text)">Before you press start</b><br>
         • Hold the microphone about <b>30 cm</b> from the engine block.<br>
         • Start the engine and keep a <b>steady speed</b>.<br>
-        • Keep other loud noises away while it records for a few seconds.
+        • Keep other loud noises away while it records. You decide how long: press <b>STOP</b> when you have recorded enough.
       </div></div>
     <div class="card" style="display:flex;flex-direction:column;justify-content:center;gap:12px">
       <div class="lbl">2 · Record</div>
       <button id="startBtn" class="btn go" onclick="startCapture()" disabled>▶ START DIAGNOSIS</button>
-      <div class="muted small" id="startHint">It records for a few seconds, then shows the result here.</div>
+      <div class="muted small" id="startHint">It records until you press STOP, then shows the result here. A longer recording gives the system more sound to check.</div>
     </div>
   </div>
 
   <div id="working" class="card" style="display:none;text-align:center;padding:34px">
     <div class="lbl" id="workLbl">Recording — keep the engine running</div>
-    <div class="count" id="count">3</div>
-    <div class="muted small" id="workSub" style="margin-top:10px">Hold the microphone steady.</div>
+    <div class="count" id="count">0:00</div>
+    <div class="muted small" id="workSub" style="margin-top:10px">Hold the microphone steady. Press STOP when you have recorded enough.</div>
+    <div class="btns" style="margin-top:18px;justify-content:center"><button id="stopBtn" class="btn go" style="background:var(--red);color:#fff" onclick="stopCapture()">■ STOP RECORDING</button></div>
   </div>
 
   <div id="result" class="card" style="display:none">
@@ -61,10 +62,11 @@
     <div class="grid g2" style="margin:0">
       <div><div class="lbl">Severity</div><div id="r-sev" class="mid">—</div><div id="r-sevt" class="small muted"></div>
         <div class="sevbar" id="r-bar"><i></i><i></i><i></i><i></i></div></div>
-      <div><div class="lbl">Confidence</div><div id="r-conf" class="mid">—</div><div id="r-confw" class="small muted"></div>
+      <div><div class="lbl">Reliability</div><div id="r-conf" class="mid">—</div><div id="r-confw" class="small muted"></div>
         <div style="margin-top:8px"><span id="r-q" class="tag">—</span> <span class="muted small">recording quality</span></div></div>
     </div>
     <div id="r-warn" class="warnbox"></div>
+    <div id="r-play" style="margin-top:14px"></div>
     <div class="btns" style="margin-top:16px"><button class="btn ok" id="pdfBtn" onclick="downloadPDF()">⬇ Save PDF report</button>
       <button class="btn" onclick="resetScan()">↻ New diagnosis</button></div>
   </div>
@@ -85,11 +87,13 @@
 <section id="v-help" class="view"><div class="card help" style="max-width:760px">
   <h3>How to run a diagnosis</h3>
   <ol><li>Choose the motorcycle model.</li><li>Hold the microphone about 30 cm from the engine block, start the engine and keep it at a steady speed.</li>
-  <li>Press <b>START DIAGNOSIS</b> and wait a few seconds.</li><li>Read the result, then save the PDF report if you need it.</li></ol>
+  <li>Press <b>START DIAGNOSIS</b>. The device records for as long as you want.</li><li>Press <b>STOP RECORDING</b> when you have recorded enough (at least 4 seconds). The result appears after a moment.</li>
+  <li>Read the result. You can play back the recording you made and save the PDF report.</li></ol>
   <h3>What the result means</h3>
   <ul><li><b>Condition</b> — what the engine sound matches: Normal, Valve ticking, Misfire or Knocking.</li>
   <li><b>Severity</b> — 0 no fault, 1 minor, 2 moderate, 3 critical.</li>
-  <li><b>Confidence</b> — how sure the system is. If it is low, or the recording quality says <i>Check noise</i>, record again in a quieter place.</li></ul>
+  <li><b>Reliability</b> — High, Medium or Low: how much the result can be trusted. If it is Low, or the recording quality says <i>Check noise</i>, record again in a quieter place.</li>
+  <li><b>Playback</b> — under the result and in History you can listen to the recording you made.</li></ul>
   <h3>Good to know</h3>
   <ul><li>MOTOSIRA listens to the engine sound only. It identifies the condition; it does not tell you how to fix it. Confirm with your own inspection.</li>
   <li>A yellow <b>DEMO</b> banner means the sound is simulated — it is not a real motorcycle diagnosis.</li>
@@ -119,14 +123,19 @@ async function api(url, body){
 function go(v){ document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id===v)); document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('on',b.dataset.v===v)); if(v==='v-hist') loadHistory(); }
 document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>go(b.dataset.v));
 function setSteps(n){ [1,2,3].forEach(i=>$('s'+i).className = i<n?'done':(i===n?'cur':'')); }
-function confWord(c){ return c>=0.8?'High':(c>=S.confidence_warn?'Medium':'Low'); }
+const RELW = {High:'The sound was clear and consistent.', Medium:'Fairly clear. Record again if in doubt.', Low:'Not clear enough. Record again before relying on it.'};
+function fmt(sec){ sec=Math.max(0,Math.floor(sec)); return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0'); }
+function playerHTML(r){ return r.has_recording
+  ? `<div class="lbl">Listen to the recording${r.duration_s?' ('+fmt(r.duration_s)+')':''}</div><audio controls preload="metadata" style="width:100%" src="/api/recording/${r.id}.wav"></audio>`
+    + (r.demo?'<div class="muted small">DEMO — this is simulated sound.</div>':'')
+  : '<div class="muted small">The recording is being prepared…</div>'; }
 
 function render(){
   if(!S) return;
   const b=$('banner');
   if(S.demo){ b.className='banner mock'; b.textContent='DEMO MODE — the sound is simulated. This is not a real diagnosis of a motorcycle.'; } else { b.className='banner'; }
   const rd=$('ready'); rd.className='ready '+(S.ready?'ok':'bad'); rd.innerHTML = S.ready ? '● Ready — the device and the system are working.' : '⚠ '+esc(S.issue);
-  $('startBtn').disabled = !S.ready || waiting;
+  $('startBtn').disabled = !S.ready || waiting || phase!=='idle';
   const bs=$('bike'); if(!bs.options.length) S.bikes.forEach((x,i)=>bs.add(new Option(x+(i===0?' (main)':''),x)));
   bs.value=S.bike;
   const lim=$('limits'); if((S.cannot_detect||[]).length){ lim.style.display='block'; lim.textContent='Note: this model cannot detect '+S.cannot_detect.map(c=>CLS[c]).join(', ')+' yet. If the engine has that fault, it will be shown as another condition.'; } else lim.style.display='none';
@@ -134,19 +143,39 @@ function render(){
 async function refresh(){ S = await api('/api/state'); render(); }
 async function setBike(b){ await api('/api/bike',{bike:b}); }
 
-async function startCapture(){
-  const r = await api('/api/capture',{});
-  if(!r.ok){ toast(r.error||'Could not start',false); return; }
-  waiting=true; render(); $('setup').style.display='none'; $('result').style.display='none';
-  $('working').style.display='block'; setSteps(2); $('workLbl').textContent='Recording — keep the engine running'; $('workSub').textContent='Hold the microphone steady.';
-  let n=S.duration_s; $('count').textContent=n; clearInterval(timer);
-  timer=setInterval(()=>{ n--; if(n>0){ $('count').textContent=n; } else { clearInterval(timer); $('count').textContent='…'; $('workLbl').textContent='Analysing the sound'; $('workSub').textContent='Almost done.'; } },1000);
-  clearTimeout(watchdog); watchdog=setTimeout(()=>{ if(waiting){ resetScan(); toast('No result received. Check the device and try again.',false); } }, (S.duration_s+12)*1000);
+let phase='idle', recT0=0, seenRec=false;
+function showWorking(){ $('setup').style.display='none'; $('result').style.display='none'; $('working').style.display='block'; setSteps(2); }
+function beginRecordingUI(){
+  phase='recording'; recT0=Date.now(); seenRec=!!(S&&S.recording); waiting=true; render(); showWorking();
+  $('workLbl').textContent='Recording — keep the engine running';
+  $('workSub').textContent='Hold the microphone steady. Press STOP when you have recorded enough.';
+  $('stopBtn').style.display=''; $('stopBtn').disabled=false; $('count').textContent='0:00'; clearInterval(timer);
+  timer=setInterval(()=>{ $('count').textContent=fmt((Date.now()-recT0)/1000); },250);
+  clearTimeout(watchdog);
+  watchdog=setTimeout(()=>{ if(phase==='recording' && !seenRec){ resetScan(); toast('The device did not start recording. Check it and try again.',false); } },10000);
 }
-function resetScan(){ clearInterval(timer); clearTimeout(watchdog); waiting=false; $('working').style.display='none'; $('result').style.display='none'; $('setup').style.display='grid'; setSteps(1); render(); }
+function analysingUI(){
+  if(phase==='analysing') return; phase='analysing'; clearInterval(timer);
+  $('workLbl').textContent='Analysing the sound'; $('workSub').textContent='Almost done.'; $('stopBtn').style.display='none';
+  clearTimeout(watchdog); watchdog=setTimeout(()=>{ if(phase==='analysing'){ resetScan(); toast('No result received. Check the device and try again.',false); } },30000);
+}
+async function startCapture(){
+  const r = await api('/api/record/start',{});
+  if(!r.ok){ toast(r.error||'Could not start',false); return; }
+  beginRecordingUI();
+}
+async function stopCapture(){
+  const secs=(Date.now()-recT0)/1000;
+  if(secs < (S.min_record_s||4)){ toast(`Keep recording — at least ${S.min_record_s||4} seconds are needed (${Math.ceil((S.min_record_s||4)-secs)} more).`,false); return; }
+  $('stopBtn').disabled=true;
+  const r = await api('/api/record/stop',{});
+  if(!r.ok){ $('stopBtn').disabled=false; toast(r.error||'Could not stop',false); return; }
+  analysingUI();
+}
+function resetScan(){ phase='idle'; clearInterval(timer); clearTimeout(watchdog); waiting=false; $('working').style.display='none'; $('result').style.display='none'; $('setup').style.display='grid'; setSteps(1); render(); }
 
 function showResult(r){
-  last=r; waiting=false; clearInterval(timer); clearTimeout(watchdog); render();
+  last=r; phase='idle'; waiting=false; clearInterval(timer); clearTimeout(watchdog); render();
   $('working').style.display='none'; $('setup').style.display='none'; $('result').style.display='block'; setSteps(3);
   const lab=r.classification, warn=[];
   $('r-demo').textContent = r.demo ? 'DEMO — simulated sound, not a real diagnosis.' : '';
@@ -154,8 +183,8 @@ function showResult(r){
     $('r-cond').textContent=CLS[lab]; $('r-cond').className='big c-'+lab; $('r-mean').textContent=MEAN[lab];
     $('r-sev').textContent=`${r.severity} — ${SEVW[r.severity]}`; $('r-sev').style.color=SEVC[r.severity]; $('r-sevt').textContent=S.severity[lab].text;
     document.querySelectorAll('#r-bar i').forEach((e,i)=>{ e.style.background = i<=r.severity ? SEVC[r.severity] : ''; });
-    $('r-conf').textContent=(r.confidence*100).toFixed(0)+'%'; $('r-confw').textContent=confWord(r.confidence)+' confidence';
-    if(r.confidence < S.confidence_warn) warn.push('Low confidence — please record again before relying on this result.');
+    $('r-conf').textContent=r.reliability||'—'; $('r-confw').textContent=RELW[r.reliability]||'';
+    if(r.low_confidence || r.reliability==='Low') warn.push('Low reliability — please record again before relying on this result.');
   } else {
     $('r-cond').textContent='NO RESULT'; $('r-cond').className='big c-none'; $('r-mean').textContent='The system could not give a diagnosis.';
     ['r-sev','r-conf'].forEach(i=>{$(i).textContent='—'; $(i).style.color='';}); $('r-sevt').textContent=''; $('r-confw').textContent='';
@@ -165,6 +194,7 @@ function showResult(r){
   const good=r.signal_quality==='GOOD'; $('r-q').textContent=good?'Good':'Check noise'; $('r-q').className='tag '+(good?'good':'bad');
   if(!good) warn.push('The recording was noisy'+(r.quality_reason?' ('+r.quality_reason+')':'')+'. Record again in a quieter place for a more reliable result.');
   $('r-warn').innerHTML=warn.map(esc).join('<br>');
+  $('r-play').innerHTML=playerHTML(r);
 }
 function downloadPDF(){ if(!last){toast('No diagnosis selected',false);return;} location.href=`/api/report/${last.id}.pdf`; }
 
@@ -182,14 +212,21 @@ async function loadHistory(){
   tb.querySelectorAll('tr.click').forEach(tr=>tr.onclick=()=>{ const r=hist[+tr.dataset.i]; last=r;
     const d=$('h-detail'); d.style.display='block';
     d.innerHTML=`<div class="lbl">Diagnosis #${r.id}</div><div class="big c-${r.classification||'none'}" style="font-size:28px">${r.classification?CLS[r.classification]:'NO RESULT'}</div>`+
-      [['Time',r.time],['Motorcycle',r.bike],['Severity',r.severity!=null?`${r.severity} — ${SEVW[r.severity]}`:'—'],['Confidence',r.confidence!=null?(r.confidence*100).toFixed(0)+'% ('+confWord(r.confidence)+')':'—'],['Recording quality',r.signal_quality==='GOOD'?'Good':'Check noise']]
+      [['Time',r.time],['Motorcycle',r.bike],['Severity',r.severity!=null?`${r.severity} — ${SEVW[r.severity]}`:'—'],['Reliability',r.reliability||'—'],['Recording length',r.duration_s?fmt(r.duration_s):'—'],['Recording quality',r.signal_quality==='GOOD'?'Good':'Check noise']]
       .map(([k,v])=>`<div class="row"><span>${k}</span><b>${esc(v)}</b></div>`).join('')+
-      `<div class="btns" style="margin-top:12px"><button class="btn ok" onclick="downloadPDF()">⬇ Save PDF report</button></div>`; d.scrollIntoView({behavior:'smooth'}); });
+      `<div style="margin-top:12px">${playerHTML(r)}</div><div class="btns" style="margin-top:12px"><button class="btn ok" onclick="downloadPDF()">⬇ Save PDF report</button></div>`; d.scrollIntoView({behavior:'smooth'}); });
 }
 
 socket.on('connect',()=>refresh());
-socket.on('state',s=>{ S=s; render(); });
-socket.on('result',r=>{ if(S && waiting) showResult(r); });
+socket.on('state',s=>{ S=s; render(); syncRecording(); });
+function syncRecording(){            // follows the device, also when recording was started on its own screen
+  if(!S) return;
+  if(S.recording){ seenRec=true; if(phase==='idle') beginRecordingUI(); }
+  else if(phase==='recording' && seenRec) analysingUI();
+}
+socket.on('result',r=>{ if(S && (waiting || phase!=='idle')) showResult(r); });
+socket.on('recording',m=>{ if(last && last.id===m.id){ last.has_recording=true; if($('result').style.display!=='none') $('r-play').innerHTML=playerHTML(last); } });
+socket.on('device_error',m=>{ if(phase!=='idle'){ resetScan(); } toast(m.msg||'The device reported an error.',false); });
 </script>
 </body>
 </html>

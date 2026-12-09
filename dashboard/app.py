@@ -11,6 +11,7 @@ MOTOSIRA — Dashboard PC server (Flask + Socket.IO + MQTT).
 * two roles (auth.py): mechanic = simple diagnose/history/report pages, developer = system, model and raw data.
   Role checks are on the server, and Socket.IO events go to per-role rooms.
 """
+import base64
 import csv
 import io
 import json
@@ -29,7 +30,7 @@ from flask_socketio import SocketIO, join_room  # type: ignore  # noqa: E402
 
 import auth  # noqa: E402
 import database as db  # noqa: E402
-from common.classifier import ModelStore, model_paths, severity_of  # noqa: E402
+from common.classifier import ModelStore, model_paths, reliability_of, severity_of  # noqa: E402
 from common.mqtt import Link  # noqa: E402
 from reports import build_pdf  # noqa: E402
 
@@ -67,14 +68,20 @@ def save_state():
 def on_audio(msg):
     source = msg.get("source")
     mode = config.SOURCE_TO_MODE.get(source)
-    feats = msg.get("features")
-    if mode is None or not isinstance(feats, list) or len(feats) != config.N_FEATURES:
+    wins = msg.get("windows")
+    ok = (isinstance(wins, list) and 1 <= len(wins) <= 200
+          and all(isinstance(w, list) and len(w) == config.N_FEATURES for w in wins))
+    if mode is None or not ok:
         print(f"[dashboard] ignored malformed audio message from {msg.get('device')}")
         return
     t0 = time.time()
-    out = store.classify(mode, feats)
+    out = store.classify_windows(mode, wins)
     pc_ms = int((time.time() - t0) * 1000)
-    label, conf, probs = out if out else (None, None, {})
+    label = out["label"] if out else None
+    conf = out["confidence"] if out else None
+    probs = out["probabilities"] if out else {}
+    agreement = out["agreement"] if out else None
+    reliability = reliability_of(conf, agreement) if out else None
     sev = severity_of(label) if label else {"level": None, "text": ""}
     row = {
         "created_at": time.time(), "capture_id": msg.get("capture_id") or uuid.uuid4().hex,
@@ -85,23 +92,70 @@ def on_audio(msg):
         "snr_db": msg.get("snr_db"), "peak_dbfs": msg.get("peak_dbfs"), "rpm": msg.get("rpm"),
         "feature_ms": msg.get("feature_ms"), "pc_ms": pc_ms, "e2e_ms": None,
         "model_trained": int(out is not None), "simulated_condition": msg.get("simulated_condition"),
-        "envelope": msg.get("envelope") or [],
+        "envelope": msg.get("envelope") or [], "duration_s": msg.get("duration_s"),
+        "windows_total": len(wins), "agreement": agreement, "breakdown": out["breakdown"] if out else {},
+        "reliability": reliability, "has_recording": 0,
     }
     row_id = db.insert(row)
+    low = bool(conf is not None and conf < config.CONFIDENCE_WARN)
     result = {"id": row_id, "capture_id": row["capture_id"], "device": row["device"], "mode": mode,
               "classification": label, "confidence": conf, "severity": sev["level"],
               "severity_text": sev["text"], "probabilities": probs, "pc_ms": pc_ms,
-              "model_trained": out is not None,
-              "low_confidence": bool(conf is not None and conf < config.CONFIDENCE_WARN),
+              "model_trained": out is not None, "low_confidence": low, "reliability": reliability,
+              "breakdown": row["breakdown"], "windows_total": len(wins),
               "note": "" if out else f"{config.MODE_LABELS[mode]} model not trained yet"}
     link.publish(config.TOPIC_RESULT, result)
     full = db.get(row_id) if row_id else dict(row, id=None, time=time.strftime("%Y-%m-%d %H:%M:%S"))
-    socketio.emit("result", dict(full, severity_text=sev["text"], low_confidence=result["low_confidence"]), to="developer")
-    socketio.emit("result", dict(mech_row(full), severity_text=sev["text"], low_confidence=result["low_confidence"]),
-                  to="mechanic")
+    socketio.emit("result", dict(full, severity_text=sev["text"], low_confidence=low), to="developer")
+    socketio.emit("result", dict(mech_row(full), severity_text=sev["text"], low_confidence=low), to="mechanic")
     print(f"[dashboard] #{row_id} {row['device']} ({config.MODE_LABELS[mode]}) {row['bike']}: "
           f"{(label or 'NOT CLASSIFIED').upper()} {'' if conf is None else f'{conf:.0%}'} "
-          f"signal={row['signal_quality']} pc={pc_ms}ms")
+          f"{len(wins)} windows, signal={row['signal_quality']} pc={pc_ms}ms")
+
+
+def recording_path(capture_id):
+    safe = "".join(ch for ch in str(capture_id) if ch.isalnum() or ch in "-_")
+    return os.path.join(config.RECORDINGS_DIR, f"{safe}.wav") if safe else None
+
+
+def prune_recordings():
+    """Keep the recordings folder under RECORDINGS_MAX_MB by deleting the oldest files."""
+    try:
+        files = sorted((os.path.join(config.RECORDINGS_DIR, f) for f in os.listdir(config.RECORDINGS_DIR)
+                        if f.endswith(".wav")), key=os.path.getmtime)
+    except OSError:
+        return
+    total = sum(os.path.getsize(f) for f in files)
+    limit = config.RECORDINGS_MAX_MB * 1024 * 1024
+    while files and total > limit:
+        victim = files.pop(0)
+        total -= os.path.getsize(victim)
+        cid = os.path.splitext(os.path.basename(victim))[0]
+        os.remove(victim)
+        row = db.find_by_capture(cid)
+        if row:
+            db.clear_recording(row["id"])
+
+
+def on_recording(msg):
+    """The recorded sound arrives just after the result. Save it so the mechanic can listen."""
+    path = recording_path(msg.get("capture_id"))
+    try:
+        data = base64.b64decode(msg.get("audio_b64") or "", validate=True)
+    except (ValueError, TypeError):
+        data = b""
+    if not path or data[:4] != b"RIFF" or len(data) > 40 * 1024 * 1024:
+        print(f"[dashboard] ignored bad recording from {msg.get('device')}")
+        return
+    os.makedirs(config.RECORDINGS_DIR, exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(data)
+    row_id = db.set_recording(msg["capture_id"])
+    prune_recordings()
+    if row_id:
+        socketio.emit("recording", {"id": row_id}, to="developer")
+        socketio.emit("recording", {"id": row_id}, to="mechanic")
+    print(f"[dashboard] recording saved for #{row_id} ({len(data) / 1024:.0f} KB)")
 
 
 def on_ack(msg):
@@ -114,8 +168,14 @@ def on_status(msg):
     dev = msg.get("device")
     if not dev:
         return
+    was = bool(devices.get(dev, {}).get("recording"))
     devices[dev] = dict(msg, last_seen=time.time() if msg.get("online", True) else 0)
     socketio.emit("devices", device_list(), to="developer")
+    if bool(msg.get("recording")) != was:
+        socketio.emit("state", mechanic_state(), to="mechanic")
+    if msg.get("event") == "error":     # the device could not record / analyse: tell the people waiting
+        socketio.emit("device_error", {"msg": str(msg.get("msg") or "The device reported an error.")}, to="mechanic")
+        socketio.emit("device_error", {"msg": str(msg.get("msg") or "The device reported an error.")}, to="developer")
 
 
 def device_list():
@@ -124,7 +184,7 @@ def device_list():
     for dev, s in sorted(devices.items()):
         online = bool(s.get("online", True)) and now - s.get("last_seen", 0) < 10
         out.append({"device": dev, "source": s.get("source"), "online": online, "mic": s.get("mic"),
-                    "busy": s.get("busy"), "edge_model": s.get("edge_model"), "rpm_sensor": s.get("rpm_sensor")})
+                    "busy": s.get("busy"), "recording": bool(s.get("recording")), "edge_model": s.get("edge_model"), "rpm_sensor": s.get("rpm_sensor")})
     return out
 
 
@@ -133,7 +193,8 @@ def on_link_state(up):
 
 
 link = Link("dashboard", subscriptions={config.TOPIC_AUDIO: on_audio, config.TOPIC_ACK: on_ack,
-                                        config.TOPIC_STATUS: on_status}, on_state=on_link_state)
+                                        config.TOPIC_STATUS: on_status, config.TOPIC_RECORDING: on_recording},
+            on_state=on_link_state)
 
 
 def housekeeping():
@@ -164,7 +225,8 @@ def public_state():
             "severity": config.SEVERITY, "models": {m: store.info(m) for m in config.MODES},
             "broker": {"connected": link.connected, "host": config.MQTT_BROKER, "port": config.MQTT_PORT},
             "devices": device_list(), "latency_target_ms": config.LATENCY_TARGET_MS,
-            "confidence_warn": config.CONFIDENCE_WARN, "duration_s": config.DURATION}
+            "confidence_warn": config.CONFIDENCE_WARN, "duration_s": config.DURATION,
+            "min_record_s": config.MIN_RECORD_S, "max_record_s": config.MAX_RECORD_S}
 
 
 def mechanic_state():
@@ -184,24 +246,28 @@ def mechanic_state():
     else:
         issue = ""
     return {"role": "mechanic", "mode": mode, "demo": mode == "mock", "bike": state["bike"],
+            "recording": bool(devs and devs[0].get("recording")), "min_record_s": config.MIN_RECORD_S,
+            "max_record_s": config.MAX_RECORD_S,
             "bikes": config.MOTORCYCLE_MODELS, "classes": config.CLASS_LABELS, "severity": config.SEVERITY,
             "ready": not issue, "issue": issue,
             "cannot_detect": [c for c in info.get("classes_missing", [])] if info["trained"] else [],
-            "confidence_warn": config.CONFIDENCE_WARN, "duration_s": config.DURATION}
+            "confidence_warn": config.CONFIDENCE_WARN}
 
 
 def state_for(role):
     return public_state() if role == "developer" else mechanic_state()
 
 
-MECH_FIELDS = ("id", "time", "bike", "mode", "classification", "confidence", "severity", "signal_quality",
-               "quality_reason", "model_trained")
+MECH_FIELDS = ("id", "time", "bike", "mode", "classification", "severity", "signal_quality",
+               "quality_reason", "model_trained", "duration_s", "has_recording")
 
 
 def mech_row(r):
     """A diagnosis as a mechanic may see it (no SNR/peak/latency/probabilities/device internals)."""
     out = {k: r.get(k) for k in MECH_FIELDS}
     out["demo"] = r.get("mode") == "mock"
+    out["reliability"] = r.get("reliability") or reliability_of(r.get("confidence"), None)   # a word, not a %
+    out["low_confidence"] = bool(r.get("confidence") is not None and r.get("confidence") < config.CONFIDENCE_WARN)
     return out
 
 
@@ -284,17 +350,14 @@ def api_bike():
     return jsonify({"bike": bike})
 
 
-@app.route("/api/capture", methods=["POST"])
-@ANY
-def api_capture():
-    role = auth.current_role()
-    data = request.get_json(silent=True) or {}
+def _active_device(role):
+    """Returns (device_or_None, error_response_or_None) for the device of the active mode."""
     target = TARGET_OF_MODE[state["mode"]]
     online = [d for d in device_list() if d["source"] == target and d["online"]]
     if not link.connected:
         err = ("MQTT broker not connected — start start_broker.bat" if role == "developer"
                else "The system is not connected. Ask the developer to start it.")
-        return jsonify({"ok": False, "error": err}), 503
+        return None, (jsonify({"ok": False, "error": err}), 503)
     if not online:
         if role == "developer":
             who = "Raspberry Pi (run ./run_pi.sh on the Pi)" if target == "inmp441" else \
@@ -302,15 +365,56 @@ def api_capture():
             err = f"No {who} online."
         else:
             err = "The recording device is not connected. Check it is switched on."
-        return jsonify({"ok": False, "error": err}), 409
+        return None, (jsonify({"ok": False, "error": err}), 409)
+    return online[0], None
+
+
+@app.route("/api/record/start", methods=["POST"])
+@ANY
+def api_record_start():
+    """START: the device records until the mechanic presses STOP (or MAX_RECORD_S)."""
+    role = auth.current_role()
+    data = request.get_json(silent=True) or {}
+    dev, err = _active_device(role)
+    if err:
+        return err
+    if dev.get("recording") or dev.get("busy"):
+        return jsonify({"ok": False, "error": "A recording is already in progress."}), 409
     # Only the developer may choose what the DEMO device simulates.
     simulate = data.get("simulate") if (role == "developer" and data.get("simulate") in ["random"] + config.CLASSES) \
         else "random"
-    cmd = {"action": "capture", "target": target, "bike": state["bike"], "simulate": simulate,
-           "request_id": uuid.uuid4().hex}
+    cmd = {"action": "start", "target": TARGET_OF_MODE[state["mode"]], "bike": state["bike"],
+           "simulate": simulate, "request_id": uuid.uuid4().hex}
     link.publish(config.TOPIC_COMMAND, cmd)
-    return jsonify({"ok": True, "device": online[0]["device"] if role == "developer" else "device",
-                    "request_id": cmd["request_id"]})
+    return jsonify({"ok": True, "request_id": cmd["request_id"], "min_s": config.MIN_RECORD_S,
+                    "max_s": config.MAX_RECORD_S})
+
+
+@app.route("/api/record/stop", methods=["POST"])
+@ANY
+def api_record_stop():
+    role = auth.current_role()
+    dev, err = _active_device(role)
+    if err:
+        return err
+    link.publish(config.TOPIC_COMMAND, {"action": "stop", "target": TARGET_OF_MODE[state["mode"]]})
+    return jsonify({"ok": True})
+
+
+@app.route("/api/recording/<int:row_id>.wav")
+@ANY
+def api_recording(row_id):
+    """The sound the mechanic recorded. Mechanics: active mode only; developer: all."""
+    role = auth.current_role()
+    rec = db.get(row_id)
+    if not rec or (role != "developer" and rec["mode"] != state["mode"]):
+        return jsonify({"error": "not found"}), 404
+    path = recording_path(rec["capture_id"])
+    if not rec.get("has_recording") or not path or not os.path.exists(path):
+        return jsonify({"error": "No recording is stored for this diagnosis."}), 404
+    return send_file(path, mimetype="audio/wav", conditional=True, max_age=0,
+                     download_name=f"motosira_recording_{row_id}.wav",
+                     as_attachment=request.args.get("download") == "1")
 
 
 def _mode_filter(role):
@@ -371,11 +475,13 @@ def api_export():
     if role == "developer":
         cols = ["id", "time", "mode", "source", "device", "bike", "classification", "confidence", "severity",
                 "signal_quality", "quality_reason", "snr_db", "peak_dbfs", "rpm", "feature_ms", "pc_ms", "e2e_ms",
-                "simulated_condition"]
+                "duration_s", "windows_total", "agreement", "reliability", "simulated_condition"]
     else:
-        cols = ["id", "time", "bike", "classification", "confidence", "severity", "signal_quality"]
+        cols = ["id", "time", "bike", "classification", "reliability", "severity", "signal_quality", "duration_s"]
     w.writerow(cols)
     for r in db.all_rows(mode):
+        if role != "developer":
+            r = mech_row(r)
         w.writerow([r.get(c) if r.get(c) is not None else "" for c in cols])
     return Response(buf.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=motosira_sessions.csv"})

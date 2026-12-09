@@ -84,6 +84,17 @@ N_MFCC = 40                # thesis range 13–40
 N_FEATURES = 2 * N_MFCC
 ENVELOPE_POINTS = 64       # downsampled waveform sent to the dashboard for display
 
+# ── Recording: the mechanic presses START and STOP (any length) ─────
+# A recording is cut into consecutive 3 s windows (first 0.5 s skipped, tail < 3 s dropped) -
+# the SAME rule used to make the training clips. Each window is classified; the results are combined.
+SKIP_START_S = 0.5
+MIN_RECORD_S = 4           # shorter than this cannot give one full 3 s window
+MAX_RECORD_S = int(_env("MOTOSIRA_MAX_RECORD_S", "120"))   # device stops by itself after this
+PLAYBACK_RATE = 16000      # the recording the mechanic can listen to (covers the 8 kHz band we analyse)
+ENVELOPE_POINTS_LONG = 200 # waveform drawn for a whole recording
+RECORDINGS_DIR = os.path.join(BASE_DIR, "dashboard", "recordings")
+RECORDINGS_MAX_MB = 1000   # oldest recordings are deleted beyond this
+
 # Signal quality (engineering thresholds; not specified in the thesis — disclose)
 SIGNAL_CLIP_DBFS = -1.0
 SIGNAL_GOOD_SNR_DB = 12.0
@@ -103,9 +114,10 @@ MQTT_BROKER = _env("MOTOSIRA_BROKER", "localhost")   # Pi: the dashboard PC's LA
 MQTT_PORT = int(_env("MOTOSIRA_BROKER_PORT", "1883"))
 TOPIC_AUDIO = "motosira/audio"       # device -> PC : MFCC features + signal metrics
 TOPIC_RESULT = "motosira/result"     # PC -> device : classification result
-TOPIC_COMMAND = "motosira/command"   # PC -> device : "capture" requests from the dashboard
+TOPIC_COMMAND = "motosira/command"   # PC -> device : "start" / "stop" recording from the dashboard
 TOPIC_STATUS = "motosira/status"     # device -> PC : heartbeat (mic ok, online/offline)
 TOPIC_ACK = "motosira/ack"           # device -> PC : measured end-to-end latency
+TOPIC_RECORDING = "motosira/recording"  # device -> PC : the recorded sound (for playback)
 DEVICE_ID = _env("MOTOSIRA_DEVICE_ID", "pi-01")
 RESULT_TIMEOUT_S = 6.0               # Pi waits this long for the PC before edge fallback
 

@@ -18,10 +18,11 @@
 ## MQTT topics
 | Topic | Direction | Content |
 |---|---|---|
-| `motosira/audio` | device → PC | 80 MFCC features, signal quality, SNR, peak, envelope, RPM, feature time |
-| `motosira/result` | PC → device | condition, confidence, severity, probabilities, PC time |
+| `motosira/audio` | device → PC | 80 MFCC features **per 3 s window** of the recording, duration, signal quality, SNR, peak, envelope, RPM, feature time |
+| `motosira/recording` | device → PC | the recorded sound (16 kHz 16-bit WAV, base64), sent after the result so playback never delays the diagnosis |
+| `motosira/result` | PC → device | condition, confidence (mean over windows), reliability, severity, window votes, PC time |
 | `motosira/ack` | device → PC | end-to-end latency measured on the device |
-| `motosira/command` | PC → device | "capture" (START from the dashboard) |
+| `motosira/command` | PC → device | `start` / `stop` (the mechanic's START and STOP buttons) |
 | `motosira/status` | device → PC | heartbeat every 3 s; MQTT last-will marks the device offline |
 
 ## Thesis traceability
@@ -50,3 +51,11 @@
    22,050 Hz analysis rate, confidence warning at 60 %.
 4. Software versions differ from the thesis text (Python 3.12 on PC / 3.13 on Pi; librosa 1.0.0) — see lock files.
 5. DEMO mode uses a simulated dataset purely to demonstrate the pipeline; no reported metric comes from it.
+
+## Recording length and how the result is made
+The mechanic presses START and STOP; the recording can be 4 s up to `MOTOSIRA_MAX_RECORD_S` (default 120 s, then the device stops by itself).
+The recording is cut into consecutive 3 s windows with the same rule as the training clips (skip the first 0.5 s, drop a tail shorter than 3 s, never pad).
+Each window is classified by the same model; the result is the class with the highest **mean probability**, and `agreement` is the share of windows that voted for it.
+Reliability (High / Medium / Low) shown to mechanics is derived from mean probability and agreement; percentages are developer-only.
+Latency is measured from STOP to result on the device (analysis time), not from START.
+Playback files are stored in `dashboard/recordings/` (never committed; oldest deleted above `RECORDINGS_MAX_MB`). A mechanic can play only sessions of the active mode; the developer can play all.

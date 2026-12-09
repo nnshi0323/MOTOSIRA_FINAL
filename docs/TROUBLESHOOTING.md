@@ -31,6 +31,9 @@ PC `check_connections.bat` · Pi `./run_pi.sh check`
 | train says "Only one class has data" | record at least one fault class (knocking/misfire/valve_ticking) |
 | train warns "OPTIMISTIC" | each class needs ≥2 separate recordings for a proper split |
 | login fails | accounts are in `.env`: `MOTOSIRA_MECHANIC_USER/PASS` and `MOTOSIRA_DEVELOPER_USER/PASS` (defaults mechanic/mechanic123, developer/developer123) |
+| STOP does nothing / "Keep recording" message | at least 4 seconds must be recorded before STOP is accepted |
+| result appears but the player says "being prepared" | the recording is sent after the result; wait a few seconds. Very long recordings take longer over Wi-Fi |
+| no player, "No recording is stored" | the file was deleted (storage limit) or the Pi was offline (EDGE mode) when it was recorded |
 | a page or button is missing | by design: mechanics see Diagnose/History/Help; developers see System, Test capture, Model & dataset, Sessions. Log in with the other role |
 | `setup_pc.bat`: Python not found | install Python 3.12 64-bit, tick "Add python.exe to PATH" |
 

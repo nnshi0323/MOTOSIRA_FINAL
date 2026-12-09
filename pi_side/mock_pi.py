@@ -1,13 +1,13 @@
 """
 MOTOSIRA — SIMULATED device for DEMO mode (runs on the dashboard PC, no hardware).
 
-It behaves exactly like the Pi on the network: answers the dashboard's START
-button, runs the SAME filter + MFCC code, sends features over MQTT, receives
+It behaves exactly like the Pi on the network: answers the dashboard's START and STOP
+buttons, runs the SAME filter + MFCC code, sends features over MQTT, receives
 the result and reports end-to-end latency. Audio comes from common/mock_audio.py
 (synthetic), and the dashboard classifies it with the DEMO model only.
 
     python pi_side/mock_pi.py                 # wait for START from the dashboard
-    python pi_side/mock_pi.py --auto 6        # also send a capture every 6 s
+    python pi_side/mock_pi.py --auto 12       # also run a 6 s simulated recording every 12 s
 """
 import argparse
 import os
@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config
 from common import audio, mock_audio
 from common.mqtt import Link
-from common.protocol import audio_message, offline_will, status_message
+from common.protocol import audio_message, offline_will, recording_message, status_message
 
 SOURCE = "mock"
 DEVICE = "mock-01"
@@ -30,6 +30,10 @@ DEVICE = "mock-01"
 class MockDevice:
     def __init__(self):
         self.busy = False
+        self.recording = False
+        self.t0 = 0.0
+        self.condition = "normal"
+        self.request_id = None
         self.bike = config.PRIMARY_MODEL
         self._pending = {}
         self.link = Link("mock", subscriptions={config.TOPIC_COMMAND: self.on_command,
@@ -45,14 +49,19 @@ class MockDevice:
         while True:
             if self.link.connected:
                 self.link.publish(config.TOPIC_STATUS, status_message(
-                    DEVICE, SOURCE, busy=self.busy, bike=self.bike, extra={"simulated": True}), qos=0)
+                    DEVICE, SOURCE, busy=self.busy, bike=self.bike,
+                    extra={"simulated": True, "recording": self.recording}), qos=0)
             time.sleep(3)
 
     def on_command(self, data):
-        if data.get("action") == "capture" and data.get("target") in (SOURCE, "any"):
+        if data.get("target") not in (SOURCE, "any"):
+            return
+        if data.get("action") == "start":
             if data.get("bike") in config.MOTORCYCLE_MODELS:
                 self.bike = data["bike"]
-            self.capture(data.get("simulate") or "random", data.get("request_id"))
+            self.begin(data.get("simulate") or "random", data.get("request_id"))
+        elif data.get("action") == "stop":
+            self.finish()
 
     def on_result(self, data):
         slot = self._pending.get(data.get("capture_id"))
@@ -60,24 +69,52 @@ class MockDevice:
             slot["r"] = data
             slot["e"].set()
 
-    def capture(self, simulate="random", request_id=None):
-        if self.busy:
-            return
-        self.busy = True
-        threading.Thread(target=self._run, args=(simulate, request_id), daemon=True).start()
+    def _status(self):
+        if self.link.connected:
+            self.link.publish(config.TOPIC_STATUS, status_message(
+                DEVICE, SOURCE, busy=self.busy, bike=self.bike,
+                extra={"simulated": True, "recording": self.recording}), qos=0)
 
-    def _run(self, simulate, request_id):
+    def begin(self, simulate="random", request_id=None):
+        """START: 'record' (simulated) until finish()."""
+        if self.busy:
+            return False
+        self.busy, self.recording = True, True
+        self.t0 = time.time()
+        self.condition = random.choice(config.CLASSES) if simulate == "random" else simulate
+        self.request_id = request_id
+        print(f"[mock] recording simulated {self.condition.upper()} on {self.bike} - waiting for STOP...")
+        self._status()
+        return True
+
+    def finish(self):
+        if not self.recording:
+            return False
+        self.recording = False
+        threading.Thread(target=self._run, daemon=True).start()
+        return True
+
+    def capture(self, simulate="random", seconds=6):
+        """Automatic run (--auto): start, wait, stop."""
+        if self.begin(simulate):
+            time.sleep(seconds)
+            self.finish()
+
+    def _run(self):
         try:
-            condition = random.choice(config.CLASSES) if simulate == "random" else simulate
-            print(f"[mock] simulating {condition.upper()} on {self.bike} ({config.DURATION} s)...")
-            clip = mock_audio.generate(condition, bike=self.bike)
-            time.sleep(config.DURATION)                      # same timing as a real capture
+            elapsed = time.time() - self.t0
+            self._status()
+            if elapsed < config.MIN_RECORD_S:
+                print(f"[mock] too short ({elapsed:.1f} s) - need {config.MIN_RECORD_S} s")
+                return
+            elapsed = min(elapsed, config.MAX_RECORD_S)
+            clip = mock_audio.generate(self.condition, bike=self.bike, seconds=elapsed)
             t_end = time.time()
             t0 = time.time()
-            analysis = audio.analyze(clip)
+            analysis = audio.analyze_recording(clip)
             feature_ms = (time.time() - t0) * 1000
             msg = audio_message(DEVICE, SOURCE, self.bike, analysis, feature_ms,
-                                request_id=request_id, simulated_condition=condition)
+                                request_id=self.request_id, simulated_condition=self.condition)
             slot = {"e": threading.Event(), "r": None}
             self._pending[msg["capture_id"]] = slot
             if not self.link.publish(config.TOPIC_AUDIO, msg):
@@ -91,11 +128,15 @@ class MockDevice:
                 return
             self.link.publish(config.TOPIC_ACK, {"capture_id": msg["capture_id"], "id": r.get("id"),
                                                  "device": DEVICE, "e2e_ms": e2e})
+            self.link.publish(config.TOPIC_RECORDING,
+                              recording_message(DEVICE, msg["capture_id"], audio.to_wav_bytes(clip)))
             got = r.get("classification") or "NOT CLASSIFIED"
             print(f"[mock]   -> {str(got).upper()} ({(r.get('confidence') or 0) * 100:.0f}%)  "
-                  f"latency {e2e} ms")
+                  f"{analysis['n_windows']} windows, latency {e2e} ms")
         finally:
             self.busy = False
+            self.recording = False
+            self._status()
 
 
 if __name__ == "__main__":

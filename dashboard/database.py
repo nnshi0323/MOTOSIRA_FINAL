@@ -19,7 +19,11 @@ _lock = threading.Lock()
 COLUMNS = ["id", "created_at", "capture_id", "device", "source", "mode", "bike", "classification",
            "confidence", "severity", "probabilities", "signal_quality", "quality_reason", "snr_db",
            "peak_dbfs", "rpm", "feature_ms", "pc_ms", "e2e_ms", "model_trained", "simulated_condition",
-           "envelope"]
+           "envelope", "duration_s", "windows_total", "agreement", "breakdown", "reliability", "has_recording"]
+
+# added after the first release: existing motosira.db files are upgraded in place
+NEW_COLUMNS = {"duration_s": "REAL", "windows_total": "INTEGER", "agreement": "REAL", "breakdown": "TEXT",
+               "reliability": "TEXT", "has_recording": "INTEGER DEFAULT 0"}
 
 
 def _conn():
@@ -37,6 +41,10 @@ def init_db():
             severity INTEGER, probabilities TEXT, signal_quality TEXT, quality_reason TEXT,
             snr_db REAL, peak_dbfs REAL, rpm INTEGER, feature_ms INTEGER, pc_ms INTEGER,
             e2e_ms INTEGER, model_trained INTEGER, simulated_condition TEXT, envelope TEXT)""")
+        have = {r[1] for r in c.execute("PRAGMA table_info(diagnoses)").fetchall()}
+        for name, typ in NEW_COLUMNS.items():
+            if name not in have:
+                c.execute(f"ALTER TABLE diagnoses ADD COLUMN {name} {typ}")
         c.execute("CREATE INDEX IF NOT EXISTS idx_mode_time ON diagnoses(mode, created_at)")
 
 
@@ -44,6 +52,7 @@ def insert(row):
     row = dict(row)
     row["probabilities"] = json.dumps(row.get("probabilities") or {})
     row["envelope"] = json.dumps(row.get("envelope") or [])
+    row["breakdown"] = json.dumps(row.get("breakdown") or {})
     cols = [c for c in COLUMNS if c != "id" and c in row]
     with _lock, _conn() as c:
         cur = c.execute(f"INSERT OR IGNORE INTO diagnoses ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
@@ -56,8 +65,23 @@ def set_e2e(row_id, e2e_ms):
         c.execute("UPDATE diagnoses SET e2e_ms=? WHERE id=?", (int(e2e_ms), int(row_id)))
 
 
+def set_recording(capture_id, has=True):
+    """Mark a session as having a saved recording. Returns the row id (or None)."""
+    with _lock, _conn() as c:
+        c.execute("UPDATE diagnoses SET has_recording=? WHERE capture_id=?", (1 if has else 0, capture_id))
+        r = c.execute("SELECT id FROM diagnoses WHERE capture_id=?", (capture_id,)).fetchone()
+    return r[0] if r else None
+
+
+def clear_recording(row_id):
+    with _lock, _conn() as c:
+        c.execute("UPDATE diagnoses SET has_recording=0 WHERE id=?", (int(row_id),))
+
+
 def _decode(r):
     d = dict(r)
+    d["breakdown"] = json.loads(d.get("breakdown") or "{}")
+    d["has_recording"] = bool(d.get("has_recording"))
     d["probabilities"] = json.loads(d.get("probabilities") or "{}")
     d["envelope"] = json.loads(d.get("envelope") or "[]")
     d["time"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(d["created_at"]))
@@ -67,6 +91,12 @@ def _decode(r):
 def get(row_id):
     with _conn() as c:
         r = c.execute("SELECT * FROM diagnoses WHERE id=?", (int(row_id),)).fetchone()
+    return _decode(r) if r else None
+
+
+def find_by_capture(capture_id):
+    with _conn() as c:
+        r = c.execute("SELECT * FROM diagnoses WHERE capture_id=?", (capture_id,)).fetchone()
     return _decode(r) if r else None
 
 

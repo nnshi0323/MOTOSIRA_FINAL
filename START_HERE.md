@@ -3,8 +3,9 @@
 
 ```
  INMP441 ──I2S──> Raspberry Pi 4 ──MQTT (Wi-Fi/hotspot)──> Dashboard PC (Windows)
- (engine block,   record 3 s @48 kHz                        Random Forest classification
-  ~30 cm)         low-pass filter + MFCC                    session database, PDF/CSV reports
+ (engine block,   record START -> STOP (any length)         Random Forest classification
+  ~30 cm)         cut into 3 s windows, filter + MFCC       session database, PDF/CSV reports,
+                                                            playback of the recording
                   3.5" LCD touchscreen  <──── result ─────  web dashboard (REAL / DEMO switch)
                   microSD session log
                   offline fallback (EDGE)
@@ -30,7 +31,7 @@ Starting over? Do **docs/RESET_FROM_ZERO.md** first.
 Laptop and Pi must be on the **same network**. At school use a **phone hotspot** (campus Wi-Fi usually blocks device-to-device traffic).
 1. Right-click **`start_broker.bat` → Run as administrator** (keep open). It prints this PC's IP.
 2. Double-click **`start_dashboard.bat`** → browser opens http://localhost:5000 · login as **mechanic / mechanic123** (run diagnoses) or **developer / developer123** (system, model, raw data) — change both passwords in `.env`
-3. DEMO without the Pi: double-click **`start_mock_pi.bat`**, choose **DEMO** in the dashboard, press **START DIAGNOSIS**.
+3. DEMO without the Pi: double-click **`start_mock_pi.bat`**, choose **DEMO** in the dashboard, press **START DIAGNOSIS**, let it record as long as you want, then press **STOP RECORDING**. You can play the recording back under the result.
 4. Problems? Double-click **`check_connections.bat`**.
 
 ## C. First-time setup — Raspberry Pi 4 (64-bit OS)

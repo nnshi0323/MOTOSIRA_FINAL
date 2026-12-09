@@ -15,6 +15,7 @@ from reportlab.lib.units import mm  # type: ignore
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle  # type: ignore
 
 import config
+from common.classifier import reliability_of
 
 SEV_COLOR = {0: "#2E7D32", 1: "#B8860B", 2: "#C1590A", 3: "#C62828"}
 
@@ -60,12 +61,13 @@ def build_pdf(rec, model_info, technical=True):
     if label:
         sev = rec.get("severity")
         res = _table([["Detected condition", config.CLASS_LABELS.get(label, label)],
-                      ["Confidence", f"{(rec.get('confidence') or 0) * 100:.1f} %"],
+                      (["Confidence", f"{(rec.get('confidence') or 0) * 100:.1f} %"] if technical else
+                       ["Reliability", rec.get("reliability") or reliability_of(rec.get("confidence"), None)]),
                       ["Severity level", f"{sev} / 3 — {config.SEVERITY[label]['text']}"]], highlight_first=True)
         res.setStyle(TableStyle([("TEXTCOLOR", (1, 0), (1, 0), colors.HexColor(SEV_COLOR.get(sev, "#000000")))]))
         el.append(res)
         if (rec.get("confidence") or 0) < config.CONFIDENCE_WARN:
-            el.append(Paragraph("Low confidence: re-record before relying on this result.", small))
+            el.append(Paragraph("Low reliability: record again before relying on this result.", small))
         probs = rec.get("probabilities") or {}
         if probs and technical:
             el.append(Spacer(1, 4))
@@ -73,15 +75,20 @@ def build_pdf(rec, model_info, technical=True):
                 f"{config.CLASS_LABELS.get(k, k)} {v * 100:.0f}%" for k, v in
                 sorted(probs.items(), key=lambda kv: -kv[1])), small))
     else:
-        el.append(Paragraph("Not classified — no trained model for this mode at the time of capture.", ss["Normal"]))
+        el.append(Paragraph("Not classified — no trained model for this mode at the time of capture." if technical
+                            else "Not classified — the diagnosis could not be completed. Record again.", ss["Normal"]))
     if not technical:
         el.append(Paragraph("Recording", h2))
-        el.append(_table([["Input / signal quality", f"{rec.get('signal_quality')}" +
+        el.append(_table([["Recording length", f"{rec['duration_s']:.0f} seconds" if rec.get("duration_s") else "—"],
+                          ["Input / signal quality", f"{rec.get('signal_quality')}" +
                            (f" ({rec['quality_reason']})" if rec.get("quality_reason") else "")]]))
     else:
         el.append(Paragraph("Capture diagnostics", h2))
         e2e = rec.get("e2e_ms")
         el.append(_table([
+            ["Recording", f"{rec['duration_s']:.0f} s, {rec.get('windows_total') or '—'} windows of "
+                          f"{config.DURATION} s (agreement {(rec.get('agreement') or 0) * 100:.0f}%; "
+                          f"votes {rec.get('breakdown') or {}})" if rec.get("duration_s") else "—"],
             ["Input / signal quality", f"{rec.get('signal_quality')}" +
              (f" ({rec['quality_reason']})" if rec.get("quality_reason") else "")],
             ["Signal-to-noise ratio", f"{rec.get('snr_db')} dB"], ["Peak level", f"{rec.get('peak_dbfs')} dBFS"],
