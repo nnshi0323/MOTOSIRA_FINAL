@@ -88,6 +88,11 @@ ENVELOPE_POINTS = 64       # downsampled waveform sent to the dashboard for disp
 SIGNAL_CLIP_DBFS = -1.0
 SIGNAL_GOOD_SNR_DB = 12.0
 SIGNAL_TOO_QUIET_DBFS = -50.0
+# Training-clip selection (tools/prepare_dataset.py): a clip is excluded only if it is clipped,
+# nearly silent, or more than this many dB quieter than the recording's median clip
+# (engine off / dead air). The SNR rule above is a LIVE operator warning, not a training filter:
+# a steady engine roar has no quiet gaps, so it scores low SNR even when it is clean.
+ENGINE_ON_REL_DB = -12.0
 CONFIDENCE_WARN = 0.60     # below this the result is flagged "low confidence — re-record"
 
 # ── Latency target (thesis: 1–3 s per diagnostic cycle) ────────────

@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MOTOSIRA — Developer</title>
+<script src="/static/socket.io.min.js"></script>
+<link rel="stylesheet" href="/static/style.css">
+<style>.modesw{display:flex;border:1px solid var(--line);border-radius:3px;overflow:hidden}
+.modesw button{background:transparent;border:0;color:var(--muted);padding:9px 16px;font:700 12px var(--sans);letter-spacing:1px}
+.modesw button.on.real{background:#0D2410;color:var(--green)} .modesw button.on.mock{background:#2A1E05;color:var(--amber)}</style>
+</head>
+<body>
+<div id="toast" class="toast"></div>
+<div class="top">
+  <div class="logo">MOTOSIRA<small>Developer console</small></div>
+  <div class="modesw" title="REAL = Raspberry Pi + INMP441 + model trained on real recordings. DEMO = simulated device + simulated dataset.">
+    <button id="m-real" class="real" onclick="setMode('real')">REAL</button>
+    <button id="m-mock" class="mock" onclick="setMode('mock')">DEMO</button>
+  </div>
+  <span class="sp"></span>
+  <span class="pill"><span id="d-broker" class="dot"></span><span id="t-broker">Broker</span></span>
+  <span class="pill"><span id="d-dev" class="dot"></span><span id="t-dev">Device</span></span>
+  <span class="pill" id="clock">--:--:--</span>
+  <span class="role developer">Developer</span>
+  <a class="logout" href="/logout">Log out</a>
+</div>
+<div id="banner" class="banner"></div>
+
+<div class="shell">
+<nav class="side">
+  <button class="nav on" data-v="v-sys">System</button>
+  <button class="nav" data-v="v-test">Test capture</button>
+  <button class="nav" data-v="v-model">Model &amp; dataset</button>
+  <button class="nav" data-v="v-sess">Sessions (raw)</button>
+  <button class="nav" data-v="v-docs">Developer guide</button>
+</nav>
+<main>
+
+<!-- ═════════ SYSTEM ═════════ -->
+<section id="v-sys" class="view on">
+  <div class="grid g2">
+    <div class="card"><div class="lbl">Status</div>
+      <div class="row"><span>Mode</span><b id="sy-mode">—</b></div>
+      <div class="row"><span>Model</span><b id="sy-model">—</b></div>
+      <div class="row"><span>Broker</span><b id="sy-broker">—</b></div>
+      <div class="row"><span>Latency target</span><b id="sy-lat">—</b></div></div>
+    <div class="card"><div class="lbl">Session stats — <span id="st-mode">mode</span></div>
+      <div class="grid g3" style="margin:0" id="st-grid"></div>
+      <div class="muted small" id="st-lat" style="margin-top:8px"></div></div>
+  </div>
+  <div class="card"><div class="lbl">Devices on the broker</div>
+    <div style="overflow-x:auto"><table><thead><tr><th>Device</th><th>Source</th><th>Online</th><th>Mic</th><th>Busy</th><th>Edge model</th><th>RPM sensor</th></tr></thead>
+    <tbody id="dev-body"><tr><td colspan="7" class="muted">No device has reported yet</td></tr></tbody></table></div></div>
+</section>
+
+<!-- ═════════ TEST CAPTURE ═════════ -->
+<section id="v-test" class="view">
+  <div class="grid g2">
+    <div class="card"><div class="lbl">Run a test capture</div>
+      <div class="grid g2" style="margin-bottom:10px">
+        <div><div class="muted small">Motorcycle model</div><select id="bike" onchange="setBike(this.value)"></select></div>
+        <div id="simwrap"><div class="muted small">Simulate condition (DEMO only)</div><select id="sim"><option value="random">Random</option></select></div>
+      </div>
+      <div class="row"><span>Status</span><b id="cap-status">READY</b></div>
+      <div class="row"><span>Placement</span><span class="muted small">INMP441 ~30 cm from engine block</span></div>
+      <div class="btns" style="margin-top:10px"><button id="startBtn" class="btn go" onclick="startCapture()">▶ START CAPTURE</button></div></div>
+    <div class="card"><div class="lbl">Capture details</div>
+      <div class="row"><span>Signal quality</span><b id="le-sig">—</b></div>
+      <div class="row"><span>RPM</span><b id="le-rpm">—</b></div>
+      <div class="row"><span>Device / PC / end-to-end</span><b id="le-lat">—</b></div>
+      <div class="row"><span>Simulated condition sent</span><b id="le-sim">—</b></div>
+      <div class="lbl" style="margin-top:10px">Waveform envelope</div><div class="wave" id="wave"></div></div>
+  </div>
+  <div class="card"><div class="lbl">Classifier output</div>
+    <div class="grid g2" style="margin:0">
+      <div><div id="r-cond" class="big c-none">—</div>
+        <div class="small">Confidence <b id="r-conf" class="mid" style="font-size:16px">—</b> &nbsp; Severity <b id="r-sev" class="mid" style="font-size:16px">—</b></div>
+        <div id="r-warn" class="warnbox"></div></div>
+      <div><div class="lbl">Class probabilities</div><div id="r-probs" class="probs muted small">—</div></div></div></div>
+</section>
+
+<!-- ═════════ MODEL & DATASET ═════════ -->
+<section id="v-model" class="view">
+  <div class="card" style="margin-bottom:12px;max-width:340px"><div class="lbl">Model to inspect</div>
+    <select id="mo-pick" onchange="loadModel()"></select></div>
+  <div class="grid g2"><div class="card"><div class="lbl">Model — <span id="mo-mode"></span></div><div id="mo-info"></div>
+      <div class="lbl" style="margin-top:12px">Per motorcycle model &amp; cross-recording check</div><div id="mo-bikes" class="small muted">—</div></div>
+    <div class="card"><div class="lbl">Confusion matrix (held-out test set)</div><div id="mo-cm" class="muted small">—</div></div></div>
+</section>
+
+<!-- ═════════ SESSIONS ═════════ -->
+<section id="v-sess" class="view">
+  <div class="card"><div class="lbl">Session log — <span id="h-mode"></span> (all technical fields)</div>
+    <div style="overflow-x:auto"><table><thead><tr><th>#</th><th>Time</th><th>Motorcycle</th><th>Result</th><th>Conf.</th><th>Sev.</th><th>Signal</th><th>SNR</th><th>Peak</th><th>Dev ms</th><th>PC ms</th><th>E2E</th><th>Source</th><th>PDF</th></tr></thead>
+    <tbody id="h-body"><tr><td colspan="14" class="muted">No sessions yet</td></tr></tbody></table></div></div>
+  <div class="btns" style="margin-top:12px"><button class="btn" onclick="location.href='/api/export.csv?mode='+S.mode">Export CSV (this mode)</button>
+    <button class="btn" onclick="location.href='/api/export.csv'">Export CSV (both modes)</button></div>
+</section>
+
+<!-- ═════════ DEVELOPER GUIDE ═════════ -->
+<section id="v-docs" class="view"><div class="card help" style="max-width:820px">
+  <h3>Roles</h3><p><b>Mechanic</b> sees Diagnose, History and Help only: condition, severity, confidence and the PDF — no latency, SNR, probabilities, broker or model metrics. <b>Developer</b> (this console) sees the system, test captures, model metrics and raw data. Roles are enforced by the server; accounts and passwords are in <code>.env</code> (<code>MOTOSIRA_MECHANIC_*</code>, <code>MOTOSIRA_DEVELOPER_*</code>). Mode (REAL/DEMO) can only be changed here.</p>
+  <h3>REAL vs DEMO</h3><p>REAL: Pi + INMP441, REAL model trained on your recordings. DEMO: simulated device and simulated dataset — never a real diagnosis. Real microphone audio is only ever judged by the REAL model.</p>
+  <h3>Train / retrain</h3><ul><li><code>python tools/prepare_dataset.py</code> — cut raw recordings into 3 s clips</li><li><code>python model/train.py --mode real</code> — train the REAL model (picked up within ~3 s)</li><li><code>python model/train.py --mode mock</code> — DEMO model (after <code>tools/generate_mock_dataset.py</code>)</li></ul>
+  <p>Read <b>Model &amp; dataset</b> honestly: if its note says OPTIMISTIC, a class has only one recording, so the test accuracy does not show how the model handles a new recording. Use the cross-recording check.</p>
+  <h3>Troubleshooting</h3><ul><li>Broker DOWN → run <code>start_broker.bat</code> as administrator.</li><li>Pi offline → <code>./run_pi.sh</code> on the Pi; check <code>MOTOSIRA_BROKER</code> in its <code>.env</code> is the laptop IP.</li><li>Mic error → <code>arecord -l</code> must list the <code>sndrpigooglevoi</code> card.</li></ul>
+</div></section>
+</main></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const socket = io();
+let S = null, last = null, capTimer = null, hist = [];
+const CLS = {normal:'NORMAL',knocking:'KNOCKING',misfire:'MISFIRE',valve_ticking:'VALVE TICKING'};
+const SEVC = {0:'var(--green)',1:'var(--amber)',2:'var(--rust)',3:'var(--red)'};
+
+function toast(m, ok=true){ const t=$('toast'); t.textContent=m; t.className='toast '+(ok?'ok':'bad'); clearTimeout(t._h); t._h=setTimeout(()=>t.className='toast',4500); }
+function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+async function api(url, body){
+  const r = await fetch(url, body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(r.status===401){ location.href='/login'; throw new Error('login'); }
+  const j = await r.json().catch(()=>({})); return Object.assign(Array.isArray(j)?{list:j}:j, {ok:r.ok});
+}
+function fmtMs(ms){ return ms==null ? '—' : (ms/1000).toFixed(2)+' s'; }
+function go(v){ document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id===v)); document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('on',b.dataset.v===v)); if(v==='v-model') loadModel(); if(v==='v-sess') loadHistory(); if(v==='v-sys') loadStats(); }
+document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>go(b.dataset.v));
+setInterval(()=>$('clock').textContent=new Date().toTimeString().slice(0,8),1000);
+
+function modeDevice(){ const want = S.mode==='real'?'inmp441':'mock'; return (S.devices||[]).find(d=>d.source===want); }
+function renderDevices(){
+  const tb=$('dev-body'), ds=S.devices||[];
+  tb.innerHTML = ds.length ? ds.map(d=>`<tr><td>${esc(d.device)}</td><td>${esc(d.source)}</td><td><span class="dot ${d.online?'ok':'bad'}" style="display:inline-block"></span> ${d.online?'online':'offline'}</td>
+    <td>${esc(d.mic??'—')}</td><td>${d.busy?'yes':'no'}</td><td>${esc(d.edge_model??'—')}</td><td>${esc(d.rpm_sensor??'—')}</td></tr>`).join('') : '<tr><td colspan="7" class="muted">No device has reported yet</td></tr>';
+}
+function render(){
+  if(!S) return;
+  const m=S.mode, info=S.models[m];
+  $('m-real').classList.toggle('on',m==='real'); $('m-mock').classList.toggle('on',m==='mock');
+  const b=$('banner');
+  if(m==='mock'){ b.className='banner mock'; b.textContent='DEMO MODE — simulated device and simulated training data. Mechanics see a DEMO banner too.'; }
+  else if(!info.trained){ b.className='banner warn'; b.textContent='REAL MODE — no model trained on real recordings yet. Run: python model/train.py --mode real'; }
+  else { b.className='banner real'; b.textContent=`REAL MODE — Pi + INMP441; model trained ${info.trained_at} on ${info.samples} real clips (${info.classes.map(c=>CLS[c]).join(', ')}).`; }
+  $('simwrap').style.visibility = m==='mock' ? 'visible':'hidden';
+  $('d-broker').className='dot '+(S.broker.connected?'ok':'bad'); $('t-broker').textContent='Broker '+(S.broker.connected?'OK':'DOWN');
+  const d=modeDevice(); const devOk=d&&d.online&&d.mic==='ok';
+  $('d-dev').className='dot '+(devOk?'ok':(d&&d.online?'warn':'bad'));
+  $('t-dev').textContent = m==='real' ? (d&&d.online ? (d.mic==='ok'?'Pi + INMP441 OK':'Pi online — MIC ERROR') : 'Pi offline') : (d&&d.online?'Simulated device OK':'Simulated device offline');
+  $('sy-mode').textContent=S.modes[m]; $('sy-model').textContent=info.trained?`trained ${info.trained_at}`:'NOT TRAINED';
+  $('sy-broker').textContent=`${S.broker.host}:${S.broker.port} ${S.broker.connected?'connected':'DISCONNECTED'}`;
+  $('sy-lat').textContent=`≤ ${(S.latency_target_ms/1000).toFixed(1)} s per diagnostic cycle`;
+  $('st-mode').textContent=S.modes[m]; $('h-mode').textContent=S.modes[m]; $('mo-mode').textContent=S.modes[m];
+  const bs=$('bike'); if(!bs.options.length){ S.bikes.forEach(x=>bs.add(new Option(x+(x===S.bikes[0]?' (primary)':''),x))); const sim=$('sim'); Object.keys(CLS).forEach(c=>sim.add(new Option(CLS[c],c)));
+    const mp=$('mo-pick'); Object.keys(S.modes).forEach(k=>mp.add(new Option(S.modes[k],k))); }
+  bs.value=S.bike; renderDevices();
+}
+async function refresh(){ S = await api('/api/state'); render(); loadStats(); loadHistory(); }
+async function setMode(m){ S = await api('/api/mode',{mode:m}); render(); loadStats(); loadHistory(); toast('Mode: '+S.modes[m]); }
+async function setBike(b){ await api('/api/bike',{bike:b}); }
+
+async function startCapture(){
+  const r = await api('/api/capture',{simulate:$('sim').value});
+  if(!r.ok){ toast(r.error||'Could not start',false); return; }
+  $('startBtn').disabled=true; let n=S.duration_s; $('cap-status').textContent=`RECORDING (${n})`; $('r-warn').textContent='';
+  clearInterval(capTimer); capTimer=setInterval(()=>{ n--; if(n>0){$('cap-status').textContent=`RECORDING (${n})`;} else { clearInterval(capTimer); $('cap-status').textContent='ANALYZING'; } },1000);
+  setTimeout(()=>{ if($('startBtn').disabled){ $('startBtn').disabled=false; $('cap-status').textContent='NO RESULT — check device'; } }, (S.duration_s+10)*1000);
+}
+function showResult(r){
+  last=r; clearInterval(capTimer); $('startBtn').disabled=false; $('cap-status').textContent='COMPLETE';
+  $('le-sig').textContent=`${r.signal_quality} (SNR ${r.snr_db} dB, peak ${r.peak_dbfs} dBFS)`;
+  $('le-rpm').textContent=r.rpm? r.rpm+' RPM':'N/A (sensor not connected)'; $('le-sim').textContent=r.simulated_condition?CLS[r.simulated_condition]:'—';
+  showLatency(r);
+  const w=$('wave'); w.innerHTML=''; (r.envelope||[]).forEach(v=>{const d=document.createElement('div'); d.style.height=Math.max(3,v*100)+'%'; w.appendChild(d);});
+  const lab=r.classification, warn=[];
+  if(lab){ $('r-cond').textContent=CLS[lab]; $('r-cond').className='big c-'+lab; $('r-conf').textContent=(r.confidence*100).toFixed(0)+'%'; $('r-sev').textContent=r.severity+' / 3'; $('r-sev').style.color=SEVC[r.severity];
+    if(r.confidence < S.confidence_warn) warn.push('Low confidence.');
+    const pr=Object.entries(r.probabilities||{}).sort((a,b)=>b[1]-a[1]); $('r-probs').innerHTML=pr.map(([c,p])=>`<div class="pr"><span>${CLS[c]}</span><div class="bar"><div style="width:${p*100}%"></div></div>${(p*100).toFixed(0)}%</div>`).join('');
+  } else { $('r-cond').textContent='NOT CLASSIFIED'; $('r-cond').className='big c-none'; warn.push(`${S.modes[r.mode]} model not trained yet.`); }
+  if(r.signal_quality!=='GOOD') warn.push('Signal: '+(r.quality_reason||'quality low'));
+  $('r-warn').innerHTML=warn.map(esc).join('<br>');
+}
+function showLatency(r){ $('le-lat').textContent=`${r.feature_ms??'—'} ms / ${r.pc_ms??'—'} ms / ${fmtMs(r.e2e_ms)}`; }
+
+async function loadStats(){
+  const all=await api('/api/stats'); const st=all[S.mode]; if(!st) return; const g=$('st-grid');
+  g.innerHTML=[['Total',st.total,''],['Normal',st.by_class.normal||0,'c-normal'],['Valve tick',st.by_class.valve_ticking||0,'c-valve_ticking'],['Misfire',st.by_class.misfire||0,'c-misfire'],['Knocking',st.by_class.knocking||0,'c-knocking'],['Unclassified',st.by_class.unclassified||0,'c-none']]
+    .map(([k,v,c])=>`<div><div class="mid ${c}">${v}</div><div class="muted small">${k}</div></div>`).join('');
+  $('st-lat').textContent = st.latency.n ? `Mean end-to-end latency ${fmtMs(st.latency.mean_ms)} over ${st.latency.n} sessions (min ${fmtMs(st.latency.min_ms)}, max ${fmtMs(st.latency.max_ms)}); target ≤ ${fmtMs(S.latency_target_ms)}` : 'No latency data yet.';
+}
+async function loadHistory(){
+  const h=await api('/api/history?limit=200&mode='+S.mode); hist=h.list||[]; const tb=$('h-body');
+  if(!hist.length){ tb.innerHTML='<tr><td colspan="14" class="muted">No sessions yet</td></tr>'; return; }
+  tb.innerHTML=hist.map(r=>`<tr><td>#${r.id}</td><td>${esc(r.time.slice(5))}</td><td>${esc(r.bike)}</td>
+    <td class="c-${r.classification||'none'}">${r.classification?CLS[r.classification]:'—'}</td><td>${r.confidence!=null?(r.confidence*100).toFixed(0)+'%':'—'}</td><td>${r.severity??'—'}</td>
+    <td><span class="tag ${r.signal_quality==='GOOD'?'good':'bad'}">${esc(r.signal_quality)}</span></td><td>${r.snr_db??'—'}</td><td>${r.peak_dbfs??'—'}</td>
+    <td>${r.feature_ms??'—'}</td><td>${r.pc_ms??'—'}</td><td>${fmtMs(r.e2e_ms)}</td><td><span class="tag ${r.mode}">${r.source==='inmp441'?'INMP441':'SIM'}</span></td>
+    <td><a href="/api/report/${r.id}.pdf" style="color:var(--amber)">PDF</a></td></tr>`).join('');
+}
+async function loadModel(){
+  const mode=$('mo-pick').value||S.mode; const i=S.models[mode]; $('mo-mode').textContent=S.modes[mode];
+  if(!i.trained){ $('mo-info').innerHTML=`<div class="warnbox" style="margin:0">Not trained. Run: <b>python model/train.py --mode ${mode}</b></div>`; $('mo-cm').textContent='—'; $('mo-bikes').textContent='—'; return; }
+  const miss=(i.classes_missing||[]).map(c=>CLS[c]).join(', ');
+  const rows=[['Trained',i.trained_at],['Training clips',i.samples],['Source recordings',i.recordings],['Classes it can recognise',i.classes.map(c=>CLS[c]).join(', ')]];
+  if(miss) rows.push(['Cannot recognise (no data yet)',miss]);
+  rows.push(['Held-out test accuracy',(i.test_accuracy*100).toFixed(1)+' %'],['CV macro-F1 (tuning)',(i.cv_accuracy*100).toFixed(1)+' %'],['Train/test split',i.split],['Data',i.synthetic?'SIMULATED (demo only)':'REAL recordings']);
+  $('mo-info').innerHTML=rows.map(([k,v])=>`<div class="row"><span>${k}</span><b>${esc(v)}</b></div>`).join('')+(i.eval_note?`<div class="warnbox" style="margin-top:8px">${esc(i.eval_note)}</div>`:'');
+  $('mo-cm').innerHTML=`<img class="cm" src="/api/model/${mode}/confusion.png?t=${Date.now()}" alt="confusion matrix">`;
+  const m=await api(`/api/model/${mode}/metrics`);
+  $('mo-bikes').innerHTML=Object.entries(m.per_motorcycle||{}).map(([k,v])=>`<div class="row"><span>${esc(k)}</span><b>${(v.accuracy*100).toFixed(1)}% on ${v.test_clips} clips</b></div>`).join('')||'—';
+  const lo=m.leave_one_recording_out||[];
+  if(lo.length){ const by={}; lo.forEach(r=>(by[r.class]=by[r.class]||[]).push(r.recall));
+    $('mo-bikes').innerHTML+='<div style="margin:10px 0 4px;font-weight:600;color:var(--text)">Cross-recording check (each recording held out in turn)</div>'+Object.entries(by).map(([c,a])=>{const mean=a.reduce((x,y)=>x+y,0)/a.length; return `<div class="row"><span>${esc(CLS[c])} (${a.length} recordings)</span><b>mean recall ${(mean*100).toFixed(0)}% (${(Math.min(...a)*100).toFixed(0)}–${(Math.max(...a)*100).toFixed(0)}%)</b></div>`;}).join(''); }
+}
+
+socket.on('connect',()=>refresh());
+socket.on('state',s=>{ S=s; render(); });
+socket.on('devices',d=>{ if(S){ S.devices=d; render(); } });
+socket.on('broker',b=>{ if(S){ S.broker.connected=b.connected; render(); } });
+socket.on('result',r=>{ if(!S) return; if(r.mode===S.mode){ showResult(r); toast((r.classification?CLS[r.classification]:'Not classified')+' — '+r.bike, true); } loadStats(); loadHistory(); });
+socket.on('ack',a=>{ if(last&&last.id===a.id){ last.e2e_ms=a.e2e_ms; showLatency(last); } loadStats(); loadHistory(); });
+</script>
+</body>
+</html>

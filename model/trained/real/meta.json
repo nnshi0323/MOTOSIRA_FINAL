@@ -1,0 +1,52 @@
+{
+  "mode": "real",
+  "synthetic": false,
+  "trained_at": "2026-12-07 11:48:34",
+  "classes": [
+    "misfire",
+    "normal",
+    "valve_ticking"
+  ],
+  "n_samples": 302,
+  "n_recordings": 12,
+  "n_features": 80,
+  "test_accuracy": 0.9091,
+  "cv_accuracy": 0.9026,
+  "cv_metric": "macro F1",
+  "split_method": "time-blocked (optimistic)",
+  "evaluation_note": "OPTIMISTIC: at least one class has only ONE source recording, so the test set is the last 25% (in time) of each recording, with a 1-clip gap. Same engine, same session, same microphone placement as training - this does NOT prove the model works on a different recording. Record more separate sessions per class before reporting accuracy.",
+  "classes_missing": [
+    "knocking"
+  ],
+  "best_params": {
+    "rf__max_depth": null,
+    "rf__min_samples_leaf": 3,
+    "rf__n_estimators": 150
+  },
+  "feature_config": {
+    "sample_rate": 22050,
+    "duration_s": 3,
+    "n_mfcc": 40,
+    "stats": "mean+std",
+    "lowpass_hz": 8000
+  },
+  "versions": {
+    "scikit-learn": "1.9.1",
+    "librosa": "1.0.0",
+    "numpy": "2.2.6"
+  },
+  "counts": {
+    "normal|Honda TMX 125 Alpha": 73,
+    "normal|Rusi Macho 125": 0,
+    "normal|Suzuki Smash Carb": 0,
+    "knocking|Honda TMX 125 Alpha": 0,
+    "knocking|Rusi Macho 125": 0,
+    "knocking|Suzuki Smash Carb": 0,
+    "misfire|Honda TMX 125 Alpha": 96,
+    "misfire|Rusi Macho 125": 0,
+    "misfire|Suzuki Smash Carb": 0,
+    "valve_ticking|Honda TMX 125 Alpha": 133,
+    "valve_ticking|Rusi Macho 125": 0,
+    "valve_ticking|Suzuki Smash Carb": 0
+  }
+}

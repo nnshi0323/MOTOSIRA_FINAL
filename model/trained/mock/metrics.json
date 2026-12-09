@@ -85,6 +85,8 @@
       "accuracy": 1.0
     }
   },
+  "split": "grouped by recording",
+  "leave_one_recording_out": [],
   "test_files": [
     "model/mock_data/normal/honda_tmx_125_alpha/mock_s01007_000.wav",
     "model/mock_data/normal/honda_tmx_125_alpha/mock_s01015_000.wav",

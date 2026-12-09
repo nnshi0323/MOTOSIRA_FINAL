@@ -1,0 +1,212 @@
+{
+  "test_accuracy": 0.9090909090909091,
+  "report": {
+    "NORMAL": {
+      "precision": 0.8333333333333334,
+      "recall": 0.7894736842105263,
+      "f1-score": 0.8108108108108109,
+      "support": 19.0
+    },
+    "MISFIRE": {
+      "precision": 0.8518518518518519,
+      "recall": 0.9583333333333334,
+      "f1-score": 0.9019607843137255,
+      "support": 24.0
+    },
+    "VALVE TICKING": {
+      "precision": 1.0,
+      "recall": 0.9411764705882353,
+      "f1-score": 0.9696969696969697,
+      "support": 34.0
+    },
+    "accuracy": 0.9090909090909091,
+    "macro avg": {
+      "precision": 0.8950617283950617,
+      "recall": 0.896327829377365,
+      "f1-score": 0.8941561882738354,
+      "support": 77.0
+    },
+    "weighted avg": {
+      "precision": 0.9126984126984126,
+      "recall": 0.9090909090909091,
+      "f1-score": 0.909378716865348,
+      "support": 77.0
+    }
+  },
+  "confusion_matrix": [
+    [
+      15,
+      4,
+      0
+    ],
+    [
+      1,
+      23,
+      0
+    ],
+    [
+      2,
+      0,
+      32
+    ]
+  ],
+  "labels": [
+    "normal",
+    "misfire",
+    "valve_ticking"
+  ],
+  "per_motorcycle": {
+    "Honda TMX 125 Alpha": {
+      "test_clips": 77,
+      "accuracy": 0.9091
+    }
+  },
+  "split": "time-blocked (optimistic)",
+  "leave_one_recording_out": [
+    {
+      "class": "normal",
+      "recording": "honda_tmx_125_alpha/20260825132535",
+      "clips": 20,
+      "recall": 0.75
+    },
+    {
+      "class": "normal",
+      "recording": "honda_tmx_125_alpha/20260825132838",
+      "clips": 6,
+      "recall": 1.0
+    },
+    {
+      "class": "normal",
+      "recording": "honda_tmx_125_alpha/20260825133136",
+      "clips": 5,
+      "recall": 1.0
+    },
+    {
+      "class": "normal",
+      "recording": "honda_tmx_125_alpha/20260825133355",
+      "clips": 3,
+      "recall": 1.0
+    },
+    {
+      "class": "normal",
+      "recording": "honda_tmx_125_alpha/20260825133442",
+      "clips": 15,
+      "recall": 0.8667
+    },
+    {
+      "class": "normal",
+      "recording": "honda_tmx_125_alpha/20260825144053",
+      "clips": 9,
+      "recall": 0.7778
+    },
+    {
+      "class": "normal",
+      "recording": "honda_tmx_125_alpha/20260825144214",
+      "clips": 3,
+      "recall": 1.0
+    },
+    {
+      "class": "normal",
+      "recording": "honda_tmx_125_alpha/20260825144406",
+      "clips": 4,
+      "recall": 1.0
+    },
+    {
+      "class": "normal",
+      "recording": "honda_tmx_125_alpha/20260825145148",
+      "clips": 8,
+      "recall": 1.0
+    },
+    {
+      "class": "valve_ticking",
+      "recording": "honda_tmx_125_alpha/20261018143736",
+      "clips": 22,
+      "recall": 0.5455
+    },
+    {
+      "class": "valve_ticking",
+      "recording": "honda_tmx_125_alpha/20261018143903",
+      "clips": 111,
+      "recall": 0.8919
+    }
+  ],
+  "test_files": [
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825132535_015.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825132535_017.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825132535_018.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825132535_019.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825132535_020.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825132838_004.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825132838_005.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825133136_005.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825133355_002.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825133442_012.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825133442_013.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825133442_014.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825133442_015.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825144053_007.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825144053_008.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825144214_003.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825144406_003.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825145148_006.wav",
+    "model/training_data/normal/honda_tmx_125_alpha/normal_20260825145148_007.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143736_018.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143736_019.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143736_020.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143736_021.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143736_022.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143736_023.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_083.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_084.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_085.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_086.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_087.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_088.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_089.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_090.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_091.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_092.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_093.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_094.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_095.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_096.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_097.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_098.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_099.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_100.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_101.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_102.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_103.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_104.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_105.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_106.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_107.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_108.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_109.wav",
+    "model/training_data/valve_ticking/honda_tmx_125_alpha/valve_ticking_20261018143903_110.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_075.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_076.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_077.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_078.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_079.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_080.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_081.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_082.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_083.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_084.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_085.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_087.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_088.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_089.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_090.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_091.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_092.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_093.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_094.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_095.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_096.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_097.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_098.wav",
+    "model/training_data/misfire/honda_tmx_125_alpha/misfire_20261018150140_099.wav"
+  ]
+}

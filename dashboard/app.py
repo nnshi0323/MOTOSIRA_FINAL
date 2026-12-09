@@ -8,6 +8,8 @@ MOTOSIRA — Dashboard PC server (Flask + Socket.IO + MQTT).
   judged by the DEMO model), stores the session, sends the result back
 * the dashboard's START button asks the active device to capture
 * PDF report per session, CSV export of all sessions
+* two roles (auth.py): mechanic = simple diagnose/history/report pages, developer = system, model and raw data.
+  Role checks are on the server, and Socket.IO events go to per-role rooms.
 """
 import csv
 import io
@@ -23,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config  # noqa: E402  (loads .env first)
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file, session, url_for  # type: ignore  # noqa: E402
-from flask_socketio import SocketIO  # type: ignore  # noqa: E402
+from flask_socketio import SocketIO, join_room  # type: ignore  # noqa: E402
 
 import auth  # noqa: E402
 import database as db  # noqa: E402
@@ -94,7 +96,9 @@ def on_audio(msg):
               "note": "" if out else f"{config.MODE_LABELS[mode]} model not trained yet"}
     link.publish(config.TOPIC_RESULT, result)
     full = db.get(row_id) if row_id else dict(row, id=None, time=time.strftime("%Y-%m-%d %H:%M:%S"))
-    socketio.emit("result", dict(full, severity_text=sev["text"], low_confidence=result["low_confidence"]))
+    socketio.emit("result", dict(full, severity_text=sev["text"], low_confidence=result["low_confidence"]), to="developer")
+    socketio.emit("result", dict(mech_row(full), severity_text=sev["text"], low_confidence=result["low_confidence"]),
+                  to="mechanic")
     print(f"[dashboard] #{row_id} {row['device']} ({config.MODE_LABELS[mode]}) {row['bike']}: "
           f"{(label or 'NOT CLASSIFIED').upper()} {'' if conf is None else f'{conf:.0%}'} "
           f"signal={row['signal_quality']} pc={pc_ms}ms")
@@ -103,7 +107,7 @@ def on_audio(msg):
 def on_ack(msg):
     if msg.get("id") and msg.get("e2e_ms") is not None:
         db.set_e2e(msg["id"], msg["e2e_ms"])
-        socketio.emit("ack", {"id": msg["id"], "e2e_ms": msg["e2e_ms"]})
+        socketio.emit("ack", {"id": msg["id"], "e2e_ms": msg["e2e_ms"]}, to="developer")
 
 
 def on_status(msg):
@@ -111,7 +115,7 @@ def on_status(msg):
     if not dev:
         return
     devices[dev] = dict(msg, last_seen=time.time() if msg.get("online", True) else 0)
-    socketio.emit("devices", device_list())
+    socketio.emit("devices", device_list(), to="developer")
 
 
 def device_list():
@@ -125,7 +129,7 @@ def device_list():
 
 
 def on_link_state(up):
-    socketio.emit("broker", {"connected": up})
+    socketio.emit("broker", {"connected": up}, to="developer")
 
 
 link = Link("dashboard", subscriptions={config.TOPIC_AUDIO: on_audio, config.TOPIC_ACK: on_ack,
@@ -133,18 +137,29 @@ link = Link("dashboard", subscriptions={config.TOPIC_AUDIO: on_audio, config.TOP
 
 
 def housekeeping():
-    """Pick up newly trained models; refresh device online/offline status."""
+    """Pick up newly trained models; refresh device online/offline status for each role."""
+    last_mech = None
     while True:
         before = {m: store.available(m) for m in config.MODES}
         store.reload_if_changed()
         if before != {m: store.available(m) for m in config.MODES}:
-            socketio.emit("state", public_state())
-        socketio.emit("devices", device_list())
+            push_state()
+        socketio.emit("devices", device_list(), to="developer")
+        ms = mechanic_state()
+        if ms != last_mech:                     # only when something a mechanic sees has changed
+            last_mech = ms
+            socketio.emit("state", ms, to="mechanic")
         time.sleep(3)
 
 
+def push_state():
+    socketio.emit("state", public_state(), to="developer")
+    socketio.emit("state", mechanic_state(), to="mechanic")
+
+
 def public_state():
-    return {"mode": state["mode"], "bike": state["bike"], "modes": config.MODE_LABELS,
+    """DEVELOPER view: everything technical."""
+    return {"role": "developer", "mode": state["mode"], "bike": state["bike"], "modes": config.MODE_LABELS,
             "bikes": config.MOTORCYCLE_MODELS, "classes": config.CLASS_LABELS,
             "severity": config.SEVERITY, "models": {m: store.info(m) for m in config.MODES},
             "broker": {"connected": link.connected, "host": config.MQTT_BROKER, "port": config.MQTT_PORT},
@@ -152,13 +167,75 @@ def public_state():
             "confidence_warn": config.CONFIDENCE_WARN, "duration_s": config.DURATION}
 
 
+def mechanic_state():
+    """MECHANIC view: only what is needed to run a diagnosis. No broker, latency, SNR, model metrics."""
+    mode = state["mode"]
+    info = store.info(mode)
+    target = TARGET_OF_MODE[mode]
+    devs = [d for d in device_list() if d["source"] == target and d["online"]]
+    if not link.connected:
+        issue = "The system is not connected. Ask the developer to start it."
+    elif not devs:
+        issue = "The recording device is not connected. Check it is switched on."
+    elif devs[0].get("mic") not in ("ok", None):
+        issue = "The microphone is not working. Check the microphone wiring."
+    elif not info["trained"]:
+        issue = "The diagnosis model is not ready yet. Ask the developer."
+    else:
+        issue = ""
+    return {"role": "mechanic", "mode": mode, "demo": mode == "mock", "bike": state["bike"],
+            "bikes": config.MOTORCYCLE_MODELS, "classes": config.CLASS_LABELS, "severity": config.SEVERITY,
+            "ready": not issue, "issue": issue,
+            "cannot_detect": [c for c in info.get("classes_missing", [])] if info["trained"] else [],
+            "confidence_warn": config.CONFIDENCE_WARN, "duration_s": config.DURATION}
+
+
+def state_for(role):
+    return public_state() if role == "developer" else mechanic_state()
+
+
+MECH_FIELDS = ("id", "time", "bike", "mode", "classification", "confidence", "severity", "signal_quality",
+               "quality_reason", "model_trained")
+
+
+def mech_row(r):
+    """A diagnosis as a mechanic may see it (no SNR/peak/latency/probabilities/device internals)."""
+    out = {k: r.get(k) for k in MECH_FIELDS}
+    out["demo"] = r.get("mode") == "mock"
+    return out
+
+
+def view_of(rec, role):
+    return rec if role == "developer" else mech_row(rec)
+
+
 # ─────────────────────────────── web side ───────────────────────────────
+DEV = auth.role_required("developer")
+ANY = auth.role_required()
+
+
+@socketio.on("connect")
+def ws_connect():
+    role = auth.current_role()
+    if not role:
+        return False                              # not logged in: refuse the socket
+    join_room(role)
+
+
+@app.route("/favicon.ico")
+def favicon():
+    return "", 204
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     error = None
     if request.method == "POST":
-        if auth.check(request.form.get("username", "").strip(), request.form.get("password", "")):
-            session["user"] = request.form["username"].strip()
+        user = request.form.get("username", "").strip()
+        role = auth.check(user, request.form.get("password", ""))
+        if role:
+            session.clear()
+            session["user"], session["role"] = user, role
             return redirect(url_for("index"))
         error = "Invalid username or password."
     return render_template("login.html", error=error)
@@ -171,109 +248,141 @@ def logout():
 
 
 @app.route("/")
-@auth.login_required
+@ANY
 def index():
-    return render_template("index.html")
+    role = auth.current_role()
+    return render_template("developer.html" if role == "developer" else "mechanic.html", user=session.get("user"))
 
 
 @app.route("/api/state")
-@auth.login_required
+@ANY
 def api_state():
-    return jsonify(public_state())
+    return jsonify(state_for(auth.current_role()))
 
 
 @app.route("/api/mode", methods=["POST"])
-@auth.login_required
+@DEV
 def api_mode():
     mode = (request.get_json(silent=True) or {}).get("mode")
     if mode not in config.MODES:
         return jsonify({"error": "unknown mode"}), 400
     state["mode"] = mode
     save_state()
-    socketio.emit("state", public_state())
+    push_state()
     return jsonify(public_state())
 
 
 @app.route("/api/bike", methods=["POST"])
-@auth.login_required
+@ANY
 def api_bike():
     bike = (request.get_json(silent=True) or {}).get("bike")
     if bike not in config.MOTORCYCLE_MODELS:
         return jsonify({"error": "unknown motorcycle"}), 400
     state["bike"] = bike
     save_state()
-    socketio.emit("state", public_state())
+    push_state()
     return jsonify({"bike": bike})
 
 
 @app.route("/api/capture", methods=["POST"])
-@auth.login_required
+@ANY
 def api_capture():
+    role = auth.current_role()
     data = request.get_json(silent=True) or {}
     target = TARGET_OF_MODE[state["mode"]]
     online = [d for d in device_list() if d["source"] == target and d["online"]]
     if not link.connected:
-        return jsonify({"ok": False, "error": "MQTT broker not connected — start start_broker.bat"}), 503
+        err = ("MQTT broker not connected — start start_broker.bat" if role == "developer"
+               else "The system is not connected. Ask the developer to start it.")
+        return jsonify({"ok": False, "error": err}), 503
     if not online:
-        who = "Raspberry Pi (run ./run_pi.sh on the Pi)" if target == "inmp441" else \
-            "simulated device (run start_mock_pi.bat)"
-        return jsonify({"ok": False, "error": f"No {who} online."}), 409
-    simulate = data.get("simulate") if data.get("simulate") in ["random"] + config.CLASSES else "random"
+        if role == "developer":
+            who = "Raspberry Pi (run ./run_pi.sh on the Pi)" if target == "inmp441" else \
+                "simulated device (run start_mock_pi.bat)"
+            err = f"No {who} online."
+        else:
+            err = "The recording device is not connected. Check it is switched on."
+        return jsonify({"ok": False, "error": err}), 409
+    # Only the developer may choose what the DEMO device simulates.
+    simulate = data.get("simulate") if (role == "developer" and data.get("simulate") in ["random"] + config.CLASSES) \
+        else "random"
     cmd = {"action": "capture", "target": target, "bike": state["bike"], "simulate": simulate,
            "request_id": uuid.uuid4().hex}
     link.publish(config.TOPIC_COMMAND, cmd)
-    return jsonify({"ok": True, "device": online[0]["device"], "request_id": cmd["request_id"]})
+    return jsonify({"ok": True, "device": online[0]["device"] if role == "developer" else "device",
+                    "request_id": cmd["request_id"]})
+
+
+def _mode_filter(role):
+    """Mechanics only ever see the active mode's sessions; developers can ask for either."""
+    if role != "developer":
+        return state["mode"]
+    mode = request.args.get("mode")
+    return mode if mode in config.MODES else None
 
 
 @app.route("/api/history")
-@auth.login_required
+@ANY
 def api_history():
-    mode = request.args.get("mode")
-    return jsonify(db.recent(int(request.args.get("limit", 50)), mode if mode in config.MODES else None))
+    role = auth.current_role()
+    rows = db.recent(min(int(request.args.get("limit", 50)), 500), _mode_filter(role))
+    return jsonify([view_of(r, role) for r in rows])
 
 
 @app.route("/api/stats")
-@auth.login_required
+@ANY
 def api_stats():
-    return jsonify({m: db.stats(m) for m in config.MODES})
+    role = auth.current_role()
+    if role == "developer":
+        return jsonify({m: db.stats(m) for m in config.MODES})
+    st = db.stats(state["mode"])
+    return jsonify({state["mode"]: {"total": st["total"], "by_class": st["by_class"]}})
 
 
 @app.route("/api/diagnosis/<int:row_id>")
-@auth.login_required
+@ANY
 def api_diagnosis(row_id):
+    role = auth.current_role()
     rec = db.get(row_id)
-    return (jsonify(rec), 200) if rec else (jsonify({"error": "not found"}), 404)
+    if not rec or (role != "developer" and rec["mode"] != state["mode"]):
+        return jsonify({"error": "not found"}), 404
+    return jsonify(view_of(rec, role))
 
 
 @app.route("/api/report/<int:row_id>.pdf")
-@auth.login_required
+@ANY
 def api_report(row_id):
+    role = auth.current_role()
     rec = db.get(row_id)
-    if not rec:
+    if not rec or (role != "developer" and rec["mode"] != state["mode"]):
         return jsonify({"error": "not found"}), 404
-    pdf = build_pdf(rec, store.info(rec["mode"]))
+    pdf = build_pdf(rec, store.info(rec["mode"]), technical=(role == "developer"))
     return Response(pdf, mimetype="application/pdf", headers={
         "Content-Disposition": f"attachment; filename=motosira_report_{row_id}.pdf"})
 
 
 @app.route("/api/export.csv")
-@auth.login_required
+@ANY
 def api_export():
-    mode = request.args.get("mode")
+    role = auth.current_role()
+    mode = _mode_filter(role)
     buf = io.StringIO()
     w = csv.writer(buf)
-    cols = ["id", "time", "mode", "source", "device", "bike", "classification", "confidence", "severity",
-            "signal_quality", "quality_reason", "snr_db", "peak_dbfs", "rpm", "feature_ms", "pc_ms", "e2e_ms",
-            "simulated_condition"]
+    if role == "developer":
+        cols = ["id", "time", "mode", "source", "device", "bike", "classification", "confidence", "severity",
+                "signal_quality", "quality_reason", "snr_db", "peak_dbfs", "rpm", "feature_ms", "pc_ms", "e2e_ms",
+                "simulated_condition"]
+    else:
+        cols = ["id", "time", "bike", "classification", "confidence", "severity", "signal_quality"]
     w.writerow(cols)
-    for r in db.all_rows(mode if mode in config.MODES else None):
+    for r in db.all_rows(mode):
         w.writerow([r.get(c) if r.get(c) is not None else "" for c in cols])
     return Response(buf.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=motosira_sessions.csv"})
 
 
 @app.route("/api/model/<mode>/confusion.png")
-@auth.login_required
+@DEV
 def api_confusion(mode):
     path = model_paths(mode)["confusion_png"] if mode in config.MODES else ""
     if not path or not os.path.exists(path):
@@ -282,7 +391,7 @@ def api_confusion(mode):
 
 
 @app.route("/api/model/<mode>/metrics")
-@auth.login_required
+@DEV
 def api_metrics(mode):
     path = model_paths(mode)["metrics"] if mode in config.MODES else ""
     if not path or not os.path.exists(path):
@@ -304,7 +413,9 @@ def main():
         print(f"  {config.MODE_LABELS[m]:<18} model: " + (f"trained {i['trained_at']} ({', '.join(i['classes'])})"
                                                           if i["trained"] else "NOT TRAINED"))
     print(f"  Active mode: {config.MODE_LABELS[state['mode']]}   Broker: {config.MQTT_BROKER}:{config.MQTT_PORT}")
-    print(f"  Open http://localhost:{config.DASHBOARD_PORT}  (login from .env)")
+    print(f"  Open http://localhost:{config.DASHBOARD_PORT}")
+    for role, (user, _h) in auth.ACCOUNTS.items():
+        print(f"  {role:<9} login: {user}   (password in .env)")
     socketio.run(app, host="0.0.0.0", port=config.DASHBOARD_PORT, debug=False, use_reloader=False,
                  allow_unsafe_werkzeug=True)
 

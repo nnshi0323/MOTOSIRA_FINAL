@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MOTOSIRA — Mechanic</title>
+<script src="/static/socket.io.min.js"></script>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="toast" class="toast"></div>
+<div class="top">
+  <div class="logo">MOTOSIRA<small>Motorcycle Sound-based Identification &amp; Reporting Assistant</small></div>
+  <span class="sp"></span>
+  <span class="role mechanic">Mechanic</span>
+  <span class="pill">{{ user }}</span>
+  <a class="logout" href="/logout">Log out</a>
+</div>
+<div id="banner" class="banner"></div>
+
+<div class="shell">
+<nav class="side">
+  <button class="nav on" data-v="v-diag">Diagnose</button>
+  <button class="nav" data-v="v-hist">History</button>
+  <button class="nav" data-v="v-help">Help</button>
+</nav>
+<main>
+
+<!-- ═════════ DIAGNOSE ═════════ -->
+<section id="v-diag" class="view on">
+  <div id="ready" class="ready bad">Checking the system…</div>
+  <div class="steps"><div id="s1" class="cur">1 · SET UP</div><div id="s2">2 · RECORD</div><div id="s3">3 · RESULT</div></div>
+
+  <div id="setup" class="grid g2">
+    <div class="card"><div class="lbl">1 · Which motorcycle?</div>
+      <select id="bike" onchange="setBike(this.value)"></select>
+      <div class="infobox" style="margin-top:12px">
+        <b style="color:var(--text)">Before you press start</b><br>
+        • Hold the microphone about <b>30 cm</b> from the engine block.<br>
+        • Start the engine and keep a <b>steady speed</b>.<br>
+        • Keep other loud noises away while it records for a few seconds.
+      </div></div>
+    <div class="card" style="display:flex;flex-direction:column;justify-content:center;gap:12px">
+      <div class="lbl">2 · Record</div>
+      <button id="startBtn" class="btn go" onclick="startCapture()" disabled>▶ START DIAGNOSIS</button>
+      <div class="muted small" id="startHint">It records for a few seconds, then shows the result here.</div>
+    </div>
+  </div>
+
+  <div id="working" class="card" style="display:none;text-align:center;padding:34px">
+    <div class="lbl" id="workLbl">Recording — keep the engine running</div>
+    <div class="count" id="count">3</div>
+    <div class="muted small" id="workSub" style="margin-top:10px">Hold the microphone steady.</div>
+  </div>
+
+  <div id="result" class="card" style="display:none">
+    <div class="lbl">Result</div>
+    <div id="r-demo" class="warnbox" style="margin:0 0 8px;color:var(--amber);font-weight:600"></div>
+    <div id="r-cond" class="big c-none">—</div>
+    <div id="r-mean" class="small muted" style="margin-bottom:12px"></div>
+    <div class="grid g2" style="margin:0">
+      <div><div class="lbl">Severity</div><div id="r-sev" class="mid">—</div><div id="r-sevt" class="small muted"></div>
+        <div class="sevbar" id="r-bar"><i></i><i></i><i></i><i></i></div></div>
+      <div><div class="lbl">Confidence</div><div id="r-conf" class="mid">—</div><div id="r-confw" class="small muted"></div>
+        <div style="margin-top:8px"><span id="r-q" class="tag">—</span> <span class="muted small">recording quality</span></div></div>
+    </div>
+    <div id="r-warn" class="warnbox"></div>
+    <div class="btns" style="margin-top:16px"><button class="btn ok" id="pdfBtn" onclick="downloadPDF()">⬇ Save PDF report</button>
+      <button class="btn" onclick="resetScan()">↻ New diagnosis</button></div>
+  </div>
+  <div id="limits" class="infobox" style="display:none;margin-top:12px"></div>
+</section>
+
+<!-- ═════════ HISTORY ═════════ -->
+<section id="v-hist" class="view">
+  <div class="grid g4" id="st-grid"></div>
+  <div class="card"><div class="lbl">Past diagnoses — tap a row for details</div>
+    <div style="overflow-x:auto"><table><thead><tr><th>Time</th><th>Motorcycle</th><th>Result</th><th>Severity</th><th>Report</th></tr></thead>
+    <tbody id="h-body"><tr><td colspan="5" class="muted">No diagnoses yet</td></tr></tbody></table></div></div>
+  <div id="h-detail" class="card" style="display:none;margin-top:12px"></div>
+  <div class="btns" style="margin-top:12px"><button class="btn" onclick="location.href='/api/export.csv'">⬇ Download all as CSV</button></div>
+</section>
+
+<!-- ═════════ HELP ═════════ -->
+<section id="v-help" class="view"><div class="card help" style="max-width:760px">
+  <h3>How to run a diagnosis</h3>
+  <ol><li>Choose the motorcycle model.</li><li>Hold the microphone about 30 cm from the engine block, start the engine and keep it at a steady speed.</li>
+  <li>Press <b>START DIAGNOSIS</b> and wait a few seconds.</li><li>Read the result, then save the PDF report if you need it.</li></ol>
+  <h3>What the result means</h3>
+  <ul><li><b>Condition</b> — what the engine sound matches: Normal, Valve ticking, Misfire or Knocking.</li>
+  <li><b>Severity</b> — 0 no fault, 1 minor, 2 moderate, 3 critical.</li>
+  <li><b>Confidence</b> — how sure the system is. If it is low, or the recording quality says <i>Check noise</i>, record again in a quieter place.</li></ul>
+  <h3>Good to know</h3>
+  <ul><li>MOTOSIRA listens to the engine sound only. It identifies the condition; it does not tell you how to fix it. Confirm with your own inspection.</li>
+  <li>A yellow <b>DEMO</b> banner means the sound is simulated — it is not a real motorcycle diagnosis.</li>
+  <li>If the device or the system is not ready, the green/orange box at the top of Diagnose says what is wrong. Ask the developer if it does not clear.</li></ul>
+</div></section>
+</main></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const socket = io();
+let S = null, last = null, timer = null, watchdog = null, hist = [], waiting = false;
+const CLS = {normal:'NORMAL',knocking:'KNOCKING',misfire:'MISFIRE',valve_ticking:'VALVE TICKING'};
+const MEAN = {normal:'The engine sound is normal. No fault detected.',
+  valve_ticking:'A light, regular ticking sound was detected.',
+  misfire:'An uneven, irregular engine firing sound was detected.',
+  knocking:'A heavy knocking sound was detected.'};
+const SEVC = {0:'var(--green)',1:'var(--amber)',2:'var(--rust)',3:'var(--red)'};
+const SEVW = ['None','Minor','Moderate','Critical'];
+
+function toast(m, ok=true){ const t=$('toast'); t.textContent=m; t.className='toast '+(ok?'ok':'bad'); clearTimeout(t._h); t._h=setTimeout(()=>t.className='toast',4500); }
+function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+async function api(url, body){
+  const r = await fetch(url, body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(r.status===401){ location.href='/login'; throw new Error('login'); }
+  const j = await r.json().catch(()=>({})); return Object.assign(Array.isArray(j)?{list:j}:j, {ok:r.ok});
+}
+function go(v){ document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id===v)); document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('on',b.dataset.v===v)); if(v==='v-hist') loadHistory(); }
+document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>go(b.dataset.v));
+function setSteps(n){ [1,2,3].forEach(i=>$('s'+i).className = i<n?'done':(i===n?'cur':'')); }
+function confWord(c){ return c>=0.8?'High':(c>=S.confidence_warn?'Medium':'Low'); }
+
+function render(){
+  if(!S) return;
+  const b=$('banner');
+  if(S.demo){ b.className='banner mock'; b.textContent='DEMO MODE — the sound is simulated. This is not a real diagnosis of a motorcycle.'; } else { b.className='banner'; }
+  const rd=$('ready'); rd.className='ready '+(S.ready?'ok':'bad'); rd.innerHTML = S.ready ? '● Ready — the device and the system are working.' : '⚠ '+esc(S.issue);
+  $('startBtn').disabled = !S.ready || waiting;
+  const bs=$('bike'); if(!bs.options.length) S.bikes.forEach((x,i)=>bs.add(new Option(x+(i===0?' (main)':''),x)));
+  bs.value=S.bike;
+  const lim=$('limits'); if((S.cannot_detect||[]).length){ lim.style.display='block'; lim.textContent='Note: this model cannot detect '+S.cannot_detect.map(c=>CLS[c]).join(', ')+' yet. If the engine has that fault, it will be shown as another condition.'; } else lim.style.display='none';
+}
+async function refresh(){ S = await api('/api/state'); render(); }
+async function setBike(b){ await api('/api/bike',{bike:b}); }
+
+async function startCapture(){
+  const r = await api('/api/capture',{});
+  if(!r.ok){ toast(r.error||'Could not start',false); return; }
+  waiting=true; render(); $('setup').style.display='none'; $('result').style.display='none';
+  $('working').style.display='block'; setSteps(2); $('workLbl').textContent='Recording — keep the engine running'; $('workSub').textContent='Hold the microphone steady.';
+  let n=S.duration_s; $('count').textContent=n; clearInterval(timer);
+  timer=setInterval(()=>{ n--; if(n>0){ $('count').textContent=n; } else { clearInterval(timer); $('count').textContent='…'; $('workLbl').textContent='Analysing the sound'; $('workSub').textContent='Almost done.'; } },1000);
+  clearTimeout(watchdog); watchdog=setTimeout(()=>{ if(waiting){ resetScan(); toast('No result received. Check the device and try again.',false); } }, (S.duration_s+12)*1000);
+}
+function resetScan(){ clearInterval(timer); clearTimeout(watchdog); waiting=false; $('working').style.display='none'; $('result').style.display='none'; $('setup').style.display='grid'; setSteps(1); render(); }
+
+function showResult(r){
+  last=r; waiting=false; clearInterval(timer); clearTimeout(watchdog); render();
+  $('working').style.display='none'; $('setup').style.display='none'; $('result').style.display='block'; setSteps(3);
+  const lab=r.classification, warn=[];
+  $('r-demo').textContent = r.demo ? 'DEMO — simulated sound, not a real diagnosis.' : '';
+  if(lab){
+    $('r-cond').textContent=CLS[lab]; $('r-cond').className='big c-'+lab; $('r-mean').textContent=MEAN[lab];
+    $('r-sev').textContent=`${r.severity} — ${SEVW[r.severity]}`; $('r-sev').style.color=SEVC[r.severity]; $('r-sevt').textContent=S.severity[lab].text;
+    document.querySelectorAll('#r-bar i').forEach((e,i)=>{ e.style.background = i<=r.severity ? SEVC[r.severity] : ''; });
+    $('r-conf').textContent=(r.confidence*100).toFixed(0)+'%'; $('r-confw').textContent=confWord(r.confidence)+' confidence';
+    if(r.confidence < S.confidence_warn) warn.push('Low confidence — please record again before relying on this result.');
+  } else {
+    $('r-cond').textContent='NO RESULT'; $('r-cond').className='big c-none'; $('r-mean').textContent='The system could not give a diagnosis.';
+    ['r-sev','r-conf'].forEach(i=>{$(i).textContent='—'; $(i).style.color='';}); $('r-sevt').textContent=''; $('r-confw').textContent='';
+    document.querySelectorAll('#r-bar i').forEach(e=>e.style.background='');
+    warn.push('The diagnosis model is not ready. Ask the developer.');
+  }
+  const good=r.signal_quality==='GOOD'; $('r-q').textContent=good?'Good':'Check noise'; $('r-q').className='tag '+(good?'good':'bad');
+  if(!good) warn.push('The recording was noisy'+(r.quality_reason?' ('+r.quality_reason+')':'')+'. Record again in a quieter place for a more reliable result.');
+  $('r-warn').innerHTML=warn.map(esc).join('<br>');
+}
+function downloadPDF(){ if(!last){toast('No diagnosis selected',false);return;} location.href=`/api/report/${last.id}.pdf`; }
+
+async function loadHistory(){
+  const st=(await api('/api/stats')); const cur=st[S.mode]||{by_class:{},total:0};
+  $('st-grid').innerHTML=[['Total',cur.total,''],['Normal',cur.by_class.normal||0,'c-normal'],['Valve ticking',cur.by_class.valve_ticking||0,'c-valve_ticking'],['Misfire',cur.by_class.misfire||0,'c-misfire']]
+    .map(([k,v,c])=>`<div class="card"><div class="mid ${c}">${v}</div><div class="muted small">${k}</div></div>`).join('');
+  const h=await api('/api/history?limit=100'); hist=h.list||[];
+  const tb=$('h-body');
+  if(!hist.length){ tb.innerHTML='<tr><td colspan="5" class="muted">No diagnoses yet</td></tr>'; return; }
+  tb.innerHTML=hist.map((r,i)=>`<tr class="click" data-i="${i}"><td>${esc(r.time.slice(5,16))}</td><td>${esc(r.bike)}</td>
+    <td class="c-${r.classification||'none'}"><b>${r.classification?CLS[r.classification]:'—'}</b></td>
+    <td>${r.severity!=null?r.severity+' — '+SEVW[r.severity]:'—'}</td>
+    <td><a href="/api/report/${r.id}.pdf" onclick="event.stopPropagation()" style="color:var(--amber)">PDF</a></td></tr>`).join('');
+  tb.querySelectorAll('tr.click').forEach(tr=>tr.onclick=()=>{ const r=hist[+tr.dataset.i]; last=r;
+    const d=$('h-detail'); d.style.display='block';
+    d.innerHTML=`<div class="lbl">Diagnosis #${r.id}</div><div class="big c-${r.classification||'none'}" style="font-size:28px">${r.classification?CLS[r.classification]:'NO RESULT'}</div>`+
+      [['Time',r.time],['Motorcycle',r.bike],['Severity',r.severity!=null?`${r.severity} — ${SEVW[r.severity]}`:'—'],['Confidence',r.confidence!=null?(r.confidence*100).toFixed(0)+'% ('+confWord(r.confidence)+')':'—'],['Recording quality',r.signal_quality==='GOOD'?'Good':'Check noise']]
+      .map(([k,v])=>`<div class="row"><span>${k}</span><b>${esc(v)}</b></div>`).join('')+
+      `<div class="btns" style="margin-top:12px"><button class="btn ok" onclick="downloadPDF()">⬇ Save PDF report</button></div>`; d.scrollIntoView({behavior:'smooth'}); });
+}
+
+socket.on('connect',()=>refresh());
+socket.on('state',s=>{ S=s; render(); });
+socket.on('result',r=>{ if(S && waiting) showResult(r); });
+</script>
+</body>
+</html>

@@ -18,9 +18,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENV = os.path.join(ROOT, ".env")
 DEFAULTS = {
     "SECRET_KEY": None,                      # generated
-    "MOTOSIRA_USER": "admin",
-    "MOTOSIRA_PASS": "motosira123",
-    "MOTOSIRA_PASS_HASH": "",
+    "MOTOSIRA_MECHANIC_USER": "mechanic",
+    "MOTOSIRA_MECHANIC_PASS": "mechanic123",
+    "MOTOSIRA_MECHANIC_PASS_HASH": "",
+    "MOTOSIRA_DEVELOPER_USER": "developer",
+    "MOTOSIRA_DEVELOPER_PASS": "developer123",
+    "MOTOSIRA_DEVELOPER_PASS_HASH": "",
     "MOTOSIRA_BROKER": "localhost",
     "MOTOSIRA_BROKER_PORT": "1883",
     "MOTOSIRA_DEVICE_ID": "pi-01",
@@ -76,8 +79,11 @@ def main():
             for k in list(DEFAULTS) + [k for k in data if k not in DEFAULTS]:
                 fh.write(f"{k}={data[k]}\n")
     print(f".env: {ENV}")
-    print(f"  login    : {data['MOTOSIRA_USER']} / {data['MOTOSIRA_PASS']}"
-          + ("  (hash set)" if data.get("MOTOSIRA_PASS_HASH") else ""))
+    for role in ("MECHANIC", "DEVELOPER"):
+        print(f"  {role.lower():<9} login: {data[f'MOTOSIRA_{role}_USER']} / {data[f'MOTOSIRA_{role}_PASS']}"
+              + ("  (hash set)" if data.get(f"MOTOSIRA_{role}_PASS_HASH") else ""))
+    if data.get("MOTOSIRA_USER") and not data.get("MOTOSIRA_DEVELOPER_PASS_HASH"):
+        print("  note: the old MOTOSIRA_USER account is ignored once MOTOSIRA_DEVELOPER_* is set.")
     print(f"  broker   : {data['MOTOSIRA_BROKER']}:{data['MOTOSIRA_BROKER_PORT']}")
     print(f"  device id: {data['MOTOSIRA_DEVICE_ID']}   default mode: {data['MOTOSIRA_DEFAULT_MODE']}")
 

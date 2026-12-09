@@ -16,6 +16,7 @@ input{width:100%;background:#0F0D0B;border:1px solid var(--line);border-radius:2
 input:focus{border-color:var(--amber)}
 button{width:100%;background:#2A1E05;border:1px solid var(--amber);color:var(--amber);padding:13px;font-size:14px;font-weight:700;letter-spacing:2px;text-transform:uppercase;cursor:pointer;border-radius:2px}
 button:hover{background:#3a2905}
+.hint{font-size:12px;color:var(--muted);text-align:center;margin:-12px 0 18px;line-height:1.5}.hint b{color:var(--amber)}
 .err{border:1px solid var(--red);color:var(--red);background:#220806;padding:10px;font-size:13px;margin-bottom:16px;text-align:center}
 </style>
 </head>
@@ -24,6 +25,7 @@ button:hover{background:#3a2905}
   <div class="logo">MOTOSIRA</div>
   <div class="sub">Motorcycle Sound-based Identification &amp; Reporting Assistant</div>
   {% if error %}<div class="err">{{ error }}</div>{% endif %}
+  <div class="hint">Sign in as <b>Mechanic</b> (run diagnoses) or <b>Developer</b> (system &amp; model).</div>
   <label for="u">Username</label>
   <input id="u" name="username" autocomplete="username" required autofocus>
   <label for="p">Password</label>

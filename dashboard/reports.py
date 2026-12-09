@@ -31,7 +31,8 @@ def _table(rows, highlight_first=False):
     return t
 
 
-def build_pdf(rec, model_info):
+def build_pdf(rec, model_info, technical=True):
+    """technical=False (mechanic): condition, confidence, severity and signal quality only."""
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=18 * mm, bottomMargin=16 * mm,
                             leftMargin=20 * mm, rightMargin=20 * mm,
@@ -66,30 +67,35 @@ def build_pdf(rec, model_info):
         if (rec.get("confidence") or 0) < config.CONFIDENCE_WARN:
             el.append(Paragraph("Low confidence: re-record before relying on this result.", small))
         probs = rec.get("probabilities") or {}
-        if probs:
+        if probs and technical:
             el.append(Spacer(1, 4))
             el.append(Paragraph("Class probabilities: " + ", ".join(
                 f"{config.CLASS_LABELS.get(k, k)} {v * 100:.0f}%" for k, v in
                 sorted(probs.items(), key=lambda kv: -kv[1])), small))
     else:
         el.append(Paragraph("Not classified — no trained model for this mode at the time of capture.", ss["Normal"]))
-    el.append(Paragraph("Capture diagnostics", h2))
-    e2e = rec.get("e2e_ms")
-    el.append(_table([
-        ["Input / signal quality", f"{rec.get('signal_quality')}" +
-         (f" ({rec['quality_reason']})" if rec.get("quality_reason") else "")],
-        ["Signal-to-noise ratio", f"{rec.get('snr_db')} dB"], ["Peak level", f"{rec.get('peak_dbfs')} dBFS"],
-        ["Engine RPM", f"{rec['rpm']} RPM" if rec.get("rpm") else "Sensor not connected"],
-        ["Feature extraction (device)", f"{rec.get('feature_ms')} ms"],
-        ["Classification (PC)", f"{rec.get('pc_ms')} ms"],
-        ["End-to-end latency", f"{e2e} ms (target ≤ {config.LATENCY_TARGET_MS} ms)" if e2e else "—"]]))
-    el.append(Paragraph("Model", h2))
-    el.append(_table([["Trained", model_info.get("trained_at") or "—"],
-                      ["Training data", f"{model_info.get('samples') or '—'} clips from "
-                                        f"{model_info.get('recordings') or '—'} recordings" +
-                       (" (SIMULATED)" if rec["mode"] == "mock" else "")],
-                      ["Held-out test accuracy", f"{model_info['test_accuracy'] * 100:.1f} %"
-                       if model_info.get("test_accuracy") is not None else "—"]]))
+    if not technical:
+        el.append(Paragraph("Recording", h2))
+        el.append(_table([["Input / signal quality", f"{rec.get('signal_quality')}" +
+                           (f" ({rec['quality_reason']})" if rec.get("quality_reason") else "")]]))
+    else:
+        el.append(Paragraph("Capture diagnostics", h2))
+        e2e = rec.get("e2e_ms")
+        el.append(_table([
+            ["Input / signal quality", f"{rec.get('signal_quality')}" +
+             (f" ({rec['quality_reason']})" if rec.get("quality_reason") else "")],
+            ["Signal-to-noise ratio", f"{rec.get('snr_db')} dB"], ["Peak level", f"{rec.get('peak_dbfs')} dBFS"],
+            ["Engine RPM", f"{rec['rpm']} RPM" if rec.get("rpm") else "Sensor not connected"],
+            ["Feature extraction (device)", f"{rec.get('feature_ms')} ms"],
+            ["Classification (PC)", f"{rec.get('pc_ms')} ms"],
+            ["End-to-end latency", f"{e2e} ms (target ≤ {config.LATENCY_TARGET_MS} ms)" if e2e else "—"]]))
+        el.append(Paragraph("Model", h2))
+        el.append(_table([["Trained", model_info.get("trained_at") or "—"],
+                          ["Training data", f"{model_info.get('samples') or '—'} clips from "
+                                            f"{model_info.get('recordings') or '—'} recordings" +
+                           (" (SIMULATED)" if rec["mode"] == "mock" else "")],
+                          ["Held-out test accuracy", f"{model_info['test_accuracy'] * 100:.1f} %"
+                           if model_info.get("test_accuracy") is not None else "—"]]))
     el.append(Spacer(1, 14))
     el.append(Paragraph("MOTOSIRA identifies engine conditions from sound only; it does not connect to the "
                         "motorcycle's electrical or ignition system. Confirm findings with a licensed mechanic.",

@@ -93,6 +93,8 @@ class ModelStore:
             "trained_at": meta.get("trained_at"),
             "synthetic": meta.get("synthetic", mode == "mock"),
             "split": meta.get("split_method"),
+            "eval_note": meta.get("evaluation_note"),
+            "classes_missing": meta.get("classes_missing", []),
         }
 
     def classify(self, mode, features):

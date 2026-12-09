@@ -29,7 +29,7 @@ Starting over? Do **docs/RESET_FROM_ZERO.md** first.
 ## B. Every time — PC
 Laptop and Pi must be on the **same network**. At school use a **phone hotspot** (campus Wi-Fi usually blocks device-to-device traffic).
 1. Right-click **`start_broker.bat` → Run as administrator** (keep open). It prints this PC's IP.
-2. Double-click **`start_dashboard.bat`** → browser opens http://localhost:5000 · login **admin / motosira123**
+2. Double-click **`start_dashboard.bat`** → browser opens http://localhost:5000 · login as **mechanic / mechanic123** (run diagnoses) or **developer / developer123** (system, model, raw data) — change both passwords in `.env`
 3. DEMO without the Pi: double-click **`start_mock_pi.bat`**, choose **DEMO** in the dashboard, press **START DIAGNOSIS**.
 4. Problems? Double-click **`check_connections.bat`**.
 

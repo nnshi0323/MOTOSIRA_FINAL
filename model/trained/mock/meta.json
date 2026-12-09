@@ -1,7 +1,7 @@
 {
   "mode": "mock",
   "synthetic": true,
-  "trained_at": "2026-09-30 12:57:15",
+  "trained_at": "2026-12-07 11:53:26",
   "classes": [
     "knocking",
     "misfire",
@@ -14,7 +14,9 @@
   "test_accuracy": 1.0,
   "cv_accuracy": 0.9966,
   "cv_metric": "macro F1",
-  "split_method": "grouped",
+  "split_method": "grouped by recording",
+  "evaluation_note": "Test clips come from recordings the model never saw in training.",
+  "classes_missing": [],
   "best_params": {
     "rf__max_depth": null,
     "rf__min_samples_leaf": 1,

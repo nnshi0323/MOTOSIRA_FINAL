@@ -26,7 +26,7 @@ features are always computed exactly like training features.
 
 **2. Train** — double-click `train_real.bat` (or run the three commands):
 ```powershell
-python tools\prepare_dataset.py     # cut 3 s clips, skip first 0.5 s, reject noisy/silent clips
+python tools\prepare_dataset.py     # cut 3 s clips, skip first 0.5 s, reject clipped / silent / engine-off clips
 python tools\dataset_status.py      # progress toward ~83 clips per class per motorcycle
 python model\train.py --mode real   # tune, test, save
 ```
@@ -67,8 +67,9 @@ model. Its near-100 % accuracy is expected (simulated sounds are easy) and is **
 ## What to write in the methodology (engineering choices not fixed by the thesis)
 - Features: 40 MFCC, mean + std over the clip (80 values); analysis at 22,050 Hz; 3 s clips.
 - Preprocessing: DC removal; 4th-order Butterworth low-pass at 8 kHz (software).
-- Signal-quality gate: GOOD if SNR ≥ 12 dB, peak < −1 dBFS and > −50 dBFS (team thresholds).
+- Live signal-quality warning: GOOD if SNR ≥ 12 dB, peak < −1 dBFS and > −50 dBFS (team thresholds). This is an operator warning on the Pi/dashboard, NOT a training filter: a steady engine roar has no quiet gaps, so it scores a low SNR even when the recording is clean.
+- Training-clip selection (`tools/prepare_dataset.py`): a clip is dropped only if it is clipped, almost silent, or ≥ 12 dB quieter than the recording's median clip (engine off / dead air). Filtering by SNR removed most Valve Ticking clips and made the model fail on unseen recordings, so it is not used for training.
 - Segmentation: consecutive 3 s windows, first 0.5 s skipped, tail < 3 s dropped.
 - Random Forest with class_weight="balanced"; grid over trees (150/300), depth (None/16), min leaf (1/3).
-- Split by source recording (StratifiedGroupKFold); metric for tuning: macro F1.
+- Evaluation: split by source recording (StratifiedGroupKFold) when every class has ≥ 2 recordings; otherwise a time-blocked split (last 25% of each recording, 1-clip gap) that is reported as OPTIMISTIC. Leave-one-recording-out recall is reported for classes with several recordings. Metric for tuning: macro F1.
 - Software versions: see `requirements-pi.lock.txt` / `requirements-pc.lock.txt`.

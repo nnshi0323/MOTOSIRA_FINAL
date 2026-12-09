@@ -30,7 +30,8 @@ PC `check_connections.bat` · Pi `./run_pi.sh check`
 | REAL result says NOT CLASSIFIED | no REAL model yet → record ≥2 classes, run `train_real.bat` |
 | train says "Only one class has data" | record at least one fault class (knocking/misfire/valve_ticking) |
 | train warns "OPTIMISTIC" | each class needs ≥2 separate recordings for a proper split |
-| login fails | user/password are in `.env` (`MOTOSIRA_USER`, `MOTOSIRA_PASS`) |
+| login fails | accounts are in `.env`: `MOTOSIRA_MECHANIC_USER/PASS` and `MOTOSIRA_DEVELOPER_USER/PASS` (defaults mechanic/mechanic123, developer/developer123) |
+| a page or button is missing | by design: mechanics see Diagnose/History/Help; developers see System, Test capture, Model & dataset, Sessions. Log in with the other role |
 | `setup_pc.bat`: Python not found | install Python 3.12 64-bit, tick "Add python.exe to PATH" |
 
 ## Changing the dashboard password (before public demos)
